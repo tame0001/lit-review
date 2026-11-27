@@ -25,4 +25,4 @@ Read **[README.md](README.md)** first for architecture, repo map, setup, and `ma
 3. **Skip analyzed papers:** Do not re-run LLM analysis when `llm_analyzed: true` unless `force=True`.
 4. **Keyring secrets only:** Keep API keys (`ZOTERO_LIBRARY_ID`, `ZOTERO_API_KEY`, `SCITE_API_KEY`, `GENAI_API_KEY`) in Linux keyring (`lit-review`); never hardcode or commit them.
 5. **Zotero localhost API:** Always paginate `items` (`_local_get_paginated`) and fetch highlights via `items?itemType=annotation` (not `/items/{pdf_key}/children`).
-6. **Purdue GenAI:** Set `"Accept-Encoding": "gzip, deflate"` on `httpx2.Client` and cap workers (`<= 10`, `6` for batches) to stay under 20 req/min.
+6. **Purdue GenAI:** Set `"Accept-Encoding": "gzip, deflate"` on `httpx2.Client` and cap workers (`<= 10`) to stay under 20 req/min.
