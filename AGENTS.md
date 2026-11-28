@@ -7,13 +7,12 @@ You are an expert software developer assisting the project owner in building and
 Read **[README.md](README.md)** first for architecture, repo map, setup, and `make` commands.
 - Backend API: **[backend/README.md](backend/README.md)**
 - Frontend stack & Angular rules: **[frontend/README.md](frontend/README.md)**, **[frontend/AGENTS.md](frontend/AGENTS.md)**
-- Refactoring backlog: **[CODE_AUDIT.md](CODE_AUDIT.md)**
 
 ## Workflow
 
 1. **Propose before coding:** Present a brief change summary (files, behavior changes, open questions) and get alignment before editing code.
-2. **Backend (`backend/`):** FastAPI. Follow `.agents/skills/fastapi/SKILL.md`. Use `uv run` (never global `python3`), keep routers thin, and use sync `def` routes for blocking I/O (`httpx2`, `sqlite3`, `pypdf`).
-3. **Frontend (`frontend/`):** Angular + Angular Material. Follow `.agents/skills/angular-developer/SKILL.md` and **[frontend/AGENTS.md](frontend/AGENTS.md)**.
+2. **Backend (`backend/`):** FastAPI. Follow `.agents/skills/fastapi/SKILL.md` (in repo root). Use `uv run` (never global `python3`), keep routers thin, and use sync `def` routes for blocking I/O (`httpx2`, `sqlite3`, `pypdf`).
+3. **Frontend (`frontend/`):** Angular + Angular Material. Follow `frontend/.agents/skills/angular-developer/SKILL.md`, **[frontend/AGENTS.md](frontend/AGENTS.md)**, and the system `modern-web-guidance` skill (for HTML/CSS/client-side web best practices).
 4. **Verify before finishing:**
    - Backend: `uv run ruff check backend`, `uv run ruff format backend`, `uv run pyright`
    - Frontend (in `frontend/`): `npm run lint`, `npm run format`, `npm run build`
