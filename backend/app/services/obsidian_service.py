@@ -1,7 +1,7 @@
 """
 Obsidian Service
 ----------------
-Manages reading, creating, and updating Markdown literature notes 
+Manages reading, creating, and updating Markdown literature notes
 and concept notes within the linked Obsidian vault (./obsidian).
 
 Folders Managed:
@@ -32,7 +32,9 @@ class ObsidianService:
     PERSONAL_NOTES_HEADER = "## 📝 My Personal Reading Notes"
 
     def __init__(self, vault_path: str | Path | None = None):
-        self.vault_path = Path(vault_path) if vault_path else Path(settings.obsidian_vault_path)
+        self.vault_path = (
+            Path(vault_path) if vault_path else Path(settings.obsidian_vault_path)
+        )
         self.lit_dir = self.vault_path / "01-Literature"
         self.concepts_dir = self.vault_path / "02-Concepts"
         self.gaps_dir = self.vault_path / "03-Research-Gaps"
@@ -48,13 +50,27 @@ class ObsidianService:
                 created[directory.name] = False
         return created
 
+    def _resolve_note_path(self, citekey: str) -> Path:
+        """Resolve @citekey.md safely inside 01-Literature/, rejecting path traversal."""
+        if (
+            not citekey
+            or any(c in citekey for c in ("/", "\\", "\x00"))
+            or ".." in citekey
+        ):
+            raise ValueError(f"Invalid citekey: {citekey!r}")
+        lit_root = self.lit_dir.resolve()
+        note_path = (lit_root / f"@{citekey}.md").resolve()
+        if not note_path.is_relative_to(lit_root):
+            raise ValueError(f"Citekey escapes literature directory: {citekey!r}")
+        return note_path
+
     def note_exists(self, citekey: str) -> bool:
         """Check if an atomic note for @citekey exists in 01-Literature/."""
-        return (self.lit_dir / f"@{citekey}.md").exists()
+        return self._resolve_note_path(citekey).exists()
 
     def is_llm_analyzed(self, citekey: str) -> bool:
         """Return True if @citekey.md exists and already has `llm_analyzed: true`."""
-        file_path = self.lit_dir / f"@{citekey}.md"
+        file_path = self._resolve_note_path(citekey)
         if not file_path.exists():
             return False
         try:
@@ -78,11 +94,15 @@ class ObsidianService:
                 parts = content.split(self.PERSONAL_NOTES_HEADER, 1)
                 personal_text = parts[1].strip()
                 # Remove default HTML placeholder comment
-                cleaned = re.sub(r"<!--.*?-->", "", personal_text, flags=re.DOTALL).strip()
+                cleaned = re.sub(
+                    r"<!--.*?-->", "", personal_text, flags=re.DOTALL
+                ).strip()
                 if cleaned:
                     return cleaned
         except Exception as e:
-            print(f"Warning: Could not read existing personal notes from {file_path}: {e}")
+            print(
+                f"Warning: Could not read existing personal notes from {file_path}: {e}"
+            )
         return None
 
     @staticmethod
@@ -93,7 +113,7 @@ class ObsidianService:
         text = (a.get("text") or "").replace("\n", " ").strip()
         comment = a.get("comment")
 
-        entry = f"- {badge} *\"{text}\"* ([p. {page}]({link}))"
+        entry = f'- {badge} *"{text}"* ([p. {page}]({link}))'
         if comment:
             entry += f"\n  > **Note:** {comment}"
         return entry
@@ -120,12 +140,27 @@ class ObsidianService:
         self.ensure_directories()
 
         citekey = paper_metadata.get("citekey", "unknown")
-        file_path = self.lit_dir / f"@{citekey}.md"
+        zotero_key = paper_metadata.get("key")
+        file_path = self._resolve_note_path(citekey)
+        if file_path.exists() and zotero_key:
+            try:
+                probe = frontmatter.loads(file_path.read_text(errors="ignore"))
+                existing_zkey = probe.metadata.get("zotero_key")
+                if existing_zkey and existing_zkey != zotero_key:
+                    citekey = f"{citekey}_{zotero_key}"
+                    paper_metadata["citekey"] = citekey
+                    file_path = self._resolve_note_path(citekey)
+            except Exception:
+                pass
         annotations = annotations or []
         methods = methods or []
         topics = topics or []
         limitations = limitations or []
-        scite_metrics = scite_metrics or {"supporting": 0, "contrasting": 0, "mentioning": 0}
+        scite_metrics = scite_metrics or {
+            "supporting": 0,
+            "contrasting": 0,
+            "mentioning": 0,
+        }
         contrasting_snippets = contrasting_snippets or []
 
         # Preserve existing user handwritten notes if file already exists
@@ -141,6 +176,9 @@ class ObsidianService:
                     "llm_analyzed": existing_post.metadata.get("llm_analyzed", False),
                     "llm_analyzed_at": existing_post.metadata.get("llm_analyzed_at"),
                     "llm_source": existing_post.metadata.get("llm_source", "neither"),
+                    "relevance_score": existing_post.metadata.get(
+                        "relevance_score", 0.0
+                    ),
                     "priority_score": existing_post.metadata.get("priority_score", 0.0),
                     "manual_bonus": existing_post.metadata.get("manual_bonus", 0.0),
                     "status_override": existing_post.metadata.get("status_override"),
@@ -167,13 +205,20 @@ class ObsidianService:
 
         if llm_insights is not None:
             llm_analyzed = True
-            llm_analyzed_at = datetime.now().strftime("%Y-%m-%d")
+            llm_analyzed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d")
             resolved_llm_source = llm_source or "abstract"
         else:
             llm_analyzed = existing_llm_meta.get("llm_analyzed", False)
             llm_analyzed_at = existing_llm_meta.get("llm_analyzed_at")
-            resolved_llm_source = llm_source or existing_llm_meta.get("llm_source", "neither")
+            resolved_llm_source = llm_source or existing_llm_meta.get(
+                "llm_source", "neither"
+            )
 
+        resolved_relevance = (
+            priority_scores.get("relevance_score", 0.0)
+            if priority_scores is not None
+            else existing_llm_meta.get("relevance_score", 0.0)
+        )
         resolved_priority = (
             priority_scores.get("priority_score", 0.0)
             if priority_scores is not None
@@ -194,12 +239,18 @@ class ObsidianService:
 
         meta = {
             "citekey": citekey,
+            **({"zotero_key": zotero_key} if zotero_key else {}),
             "title": paper_metadata.get("title", "Untitled"),
             "authors": paper_metadata.get("authors", []),
             "year": paper_metadata.get("year"),
             "doi": paper_metadata.get("doi"),
             "status": resolved_status,
-            **({"status_override": status_override} if status_override in ("read", "unread") else {}),
+            **(
+                {"status_override": status_override}
+                if status_override in ("read", "unread")
+                else {}
+            ),
+            "relevance_score": resolved_relevance,
             "priority_score": resolved_priority,
             "manual_bonus": resolved_bonus,
             "llm_analyzed": llm_analyzed,
@@ -209,7 +260,9 @@ class ObsidianService:
             "scite_supporting": scite_metrics.get("supporting", 0),
             "scite_contrasting": scite_metrics.get("contrasting", 0),
             "scite_mentioning": scite_metrics.get("mentioning", 0),
-            "scite_total_citations": scite_metrics.get("total", scite_metrics.get("total_citations", 0)),
+            "scite_total_citations": scite_metrics.get(
+                "total", scite_metrics.get("total_citations", 0)
+            ),
         }
 
         # ---------------------------------------------------------------------
@@ -219,7 +272,9 @@ class ObsidianService:
         finding_annots = [a for a in annotations if a.get("category") == "finding"]
         quote_annots = [a for a in annotations if a.get("category") == "quote"]
         context_annots = [a for a in annotations if a.get("category") == "context"]
-        limitation_annots = [a for a in annotations if a.get("category") == "limitation"]
+        limitation_annots = [
+            a for a in annotations if a.get("category") == "limitation"
+        ]
         other_annots = [a for a in annotations if a.get("category") == "other"]
 
         # ---------------------------------------------------------------------
@@ -233,7 +288,9 @@ class ObsidianService:
             clean_abstract = "\n> ".join(abstract.strip().splitlines())
             body_sections.append(f"> [!ABSTRACT]\n> {clean_abstract}\n")
 
-        def append_highlight_section(title: str, items: list[dict[str, Any]], badge: str, empty_msg: str) -> None:
+        def append_highlight_section(
+            title: str, items: list[dict[str, Any]], badge: str, empty_msg: str
+        ) -> None:
             body_sections.append(title)
             if items:
                 for item in items:
@@ -245,7 +302,9 @@ class ObsidianService:
         # 1. Methods
         body_sections.append("## 🔬 Methods")
         if methods:
-            body_sections.append(f"- **Tags/Models**: {', '.join(f'[[{m}]]' for m in methods)}")
+            body_sections.append(
+                f"- **Tags/Models**: {', '.join(f'[[{m}]]' for m in methods)}"
+            )
         if method_annots:
             for item in method_annots:
                 body_sections.append(self._format_annotation_entry(item, "🟢"))
@@ -260,23 +319,17 @@ class ObsidianService:
             "## 💡 Key Findings",
             finding_annots,
             "🟡",
-            "No key finding highlights recorded."
+            "No key finding highlights recorded.",
         )
 
         # 3. Quotes
         append_highlight_section(
-            "## 📌 Quotes",
-            quote_annots,
-            "🟣",
-            "No quote highlights recorded."
+            "## 📌 Quotes", quote_annots, "🟣", "No quote highlights recorded."
         )
 
         # 4. Context
         append_highlight_section(
-            "## 📖 Context",
-            context_annots,
-            "🔵",
-            "No context highlights recorded."
+            "## 📖 Context", context_annots, "🔵", "No context highlights recorded."
         )
 
         # 5. Limitations
@@ -297,12 +350,14 @@ class ObsidianService:
 
         # Scite.ai Contrasting Evidence
         if contrasting_snippets:
-            body_sections.append("## ⚖️ Scite.ai Contrasting Evidence (Contested Claims)")
+            body_sections.append(
+                "## ⚖️ Scite.ai Contrasting Evidence (Contested Claims)"
+            )
             for s in contrasting_snippets:
                 c_doi = s.get("citing_doi", "")
                 c_title = s.get("citing_title") or f"DOI: {c_doi}"
                 snippet = s.get("snippet", "").replace("\n", " ").strip()
-                body_sections.append(f"- **Disputed by {c_title}:**\n  > \"{snippet}\"")
+                body_sections.append(f'- **Disputed by {c_title}:**\n  > "{snippet}"')
             body_sections.append("")
 
         # LLM Structured Analysis (separated from user highlights)
@@ -340,16 +395,16 @@ class ObsidianService:
         # ---------------------------------------------------------------------
         full_content = "\n".join(body_sections)
         post = frontmatter.Post(full_content, **meta)
-        
+
         file_path.write_bytes(frontmatter.dumps(post).encode("utf-8"))
         return file_path
 
     # -------------------------------------------------------------------------
-    # Note Querying & Search
+    # Note Querying & Updates
     # -------------------------------------------------------------------------
     def get_literature_note(self, citekey: str) -> dict[str, Any] | None:
         """Read and parse an existing literature note."""
-        file_path = self.lit_dir / f"@{citekey}.md"
+        file_path = self._resolve_note_path(citekey)
         if not file_path.exists():
             return None
 
@@ -361,6 +416,61 @@ class ObsidianService:
             "path": str(file_path),
         }
 
+    def update_bonus(
+        self, citekey: str, manual_bonus: float, score_fn: Any
+    ) -> dict[str, float] | None:
+        """Update manual_bonus in an existing note and deterministically recompute priority_score."""
+        file_path = self._resolve_note_path(citekey)
+        if not file_path.exists():
+            return None
+
+        post = frontmatter.loads(file_path.read_text(errors="ignore"))
+        new_bonus = round(manual_bonus, 1)
+        old_bonus = float(post.metadata.get("manual_bonus", 0.0) or 0.0)
+        old_score = float(post.metadata.get("priority_score", 0.0) or 0.0)
+        total_citations = int(post.metadata.get("scite_total_citations", 0) or 0)
+        year = post.metadata.get("year")
+
+        if (
+            "relevance_score" in post.metadata
+            and post.metadata.get("relevance_score") is not None
+        ):
+            relevance_score = float(post.metadata["relevance_score"] or 0.0)
+        else:
+            # Backwards-compatible inference for older notes without stored relevance_score
+            base = score_fn(
+                0.0, total_citations=total_citations, year=year, manual_bonus=0.0
+            )
+            relevance_score = (
+                max(0.0, round(old_score - base["priority_score"] - old_bonus, 1))
+                if post.metadata.get("llm_analyzed")
+                else 0.0
+            )
+
+        scores = score_fn(
+            relevance_score=relevance_score,
+            total_citations=total_citations,
+            year=year,
+            manual_bonus=new_bonus,
+        )
+        post.metadata["relevance_score"] = relevance_score
+        post.metadata["manual_bonus"] = new_bonus
+        post.metadata["priority_score"] = scores["priority_score"]
+        file_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
+        return {"manual_bonus": new_bonus, "priority_score": scores["priority_score"]}
+
+    def update_status(self, citekey: str, status: str) -> bool:
+        """Update read/unread status and status_override in an existing note."""
+        file_path = self._resolve_note_path(citekey)
+        if not file_path.exists():
+            return False
+
+        post = frontmatter.loads(file_path.read_text(errors="ignore"))
+        post.metadata["status"] = status
+        post.metadata["status_override"] = status
+        file_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
+        return True
+
     def list_all_notes(self) -> list[dict[str, Any]]:
         """List all @citekey.md notes currently stored in 01-Literature/."""
         if not self.lit_dir.exists():
@@ -370,14 +480,16 @@ class ObsidianService:
         for p in self.lit_dir.glob("@*.md"):
             try:
                 post = frontmatter.loads(p.read_text(errors="ignore"))
-                notes.append({
-                    "citekey": post.metadata.get("citekey", p.stem.lstrip("@")),
-                    "title": post.metadata.get("title", p.stem),
-                    "year": post.metadata.get("year"),
-                    "status": post.metadata.get("status", "unread"),
-                    "scite_contrasting": post.metadata.get("scite_contrasting", 0),
-                    "path": str(p),
-                })
+                notes.append(
+                    {
+                        "citekey": post.metadata.get("citekey", p.stem.lstrip("@")),
+                        "title": post.metadata.get("title", p.stem),
+                        "year": post.metadata.get("year"),
+                        "status": post.metadata.get("status", "unread"),
+                        "scite_contrasting": post.metadata.get("scite_contrasting", 0),
+                        "path": str(p),
+                    }
+                )
             except Exception:
                 continue
 

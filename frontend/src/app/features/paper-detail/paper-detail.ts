@@ -11,6 +11,8 @@ import { PaperDetailResponse } from '../../core/models/paper.model';
 import { ApiClient } from '../../core/services/api-client';
 
 export interface ParsedLine {
+  kind: 'bullet' | 'sub-bullet' | 'blockquote' | 'paragraph';
+  label?: string;
   text: string;
   linkLabel?: string;
   linkUrl?: string;
@@ -127,6 +129,9 @@ export class PaperDetail implements OnInit {
     this.api.getPaperDetail(citekey).subscribe({
       next: (res) => {
         this.detail.set(res);
+        if (res.zotero_key && !this.itemKey()) {
+          this.itemKey.set(res.zotero_key);
+        }
         this.loading.set(false);
       },
       error: (err) => {
@@ -273,10 +278,9 @@ export class PaperDetail implements OnInit {
       }
 
       if (current) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('<!--')) continue;
-        current.rawLines.push(trimmed);
-        current.lines.push(this.parseMarkdownLine(trimmed));
+        if (!line.trim() || line.trim().startsWith('<!--')) continue;
+        current.rawLines.push(line.trim());
+        current.lines.push(this.parseMarkdownLine(line));
       }
     }
 
@@ -286,16 +290,39 @@ export class PaperDetail implements OnInit {
     };
   }
 
-  private parseMarkdownLine(line: string): ParsedLine {
-    const clean = line.replace(/^[-*]\s+/, '').replace(/\*\*/g, '').replace(/^\*/, '').replace(/\*$/, '');
-    const linkMatch = clean.match(/^(.*?)\s*\(\[([^\]]+)\]\(([^)]+)\)\)\s*$/);
-    if (linkMatch) {
-      return {
-        text: linkMatch[1].trim(),
-        linkLabel: linkMatch[2].trim(),
-        linkUrl: linkMatch[3].trim(),
-      };
+  private parseMarkdownLine(rawLine: string): ParsedLine {
+    const trimmed = rawLine.trim();
+    let kind: ParsedLine['kind'] = 'paragraph';
+    let body = trimmed;
+
+    if (trimmed.startsWith('>')) {
+      kind = 'blockquote';
+      body = trimmed.replace(/^>\s?/, '');
+    } else if (/^\s{2,}[-*]\s+/.test(rawLine)) {
+      kind = 'sub-bullet';
+      body = trimmed.replace(/^[-*]\s+/, '');
+    } else if (/^[-*]\s+/.test(trimmed)) {
+      kind = 'bullet';
+      body = trimmed.replace(/^[-*]\s+/, '');
     }
-    return { text: clean };
+
+    let label: string | undefined;
+    const labelMatch = body.match(/^\*\*([^*]+):\*\*\s*(.*)$/);
+    if (labelMatch) {
+      label = labelMatch[1].trim();
+      body = labelMatch[2].trim();
+    }
+
+    let linkLabel: string | undefined;
+    let linkUrl: string | undefined;
+    const linkMatch = body.match(/^(.*?)\s*\(\[([^\]]+)\]\(([^)]+)\)\)\s*$/);
+    if (linkMatch) {
+      body = linkMatch[1].trim();
+      linkLabel = linkMatch[2].trim();
+      linkUrl = linkMatch[3].trim();
+    }
+
+    body = body.replace(/^\*(.*)\*$/, '$1').trim();
+    return { kind, label, text: body, linkLabel, linkUrl };
   }
 }

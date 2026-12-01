@@ -1,21 +1,19 @@
 """Papers & Reading List API routes."""
 
-import frontmatter
-from fastapi import APIRouter, Depends, HTTPException, Query
-from ..dependencies import (
-    get_index_service,
-    get_obsidian_service,
-    get_zotero_service,
-)
-from ..services.index_service import IndexService
-from ..services.zotero_service import ZoteroService
-from ..services.obsidian_service import ObsidianService
+from typing import Annotated
+from fastapi import APIRouter, HTTPException, Query
+from ..dependencies import IndexDep, ObsidianDep, ZoteroDep
+from ..services.llm_service import LLMService
 from ..models.schemas import (
     BonusUpdateRequest,
     BonusUpdateResponse,
     CollectionItem,
-    PaperSummary,
     PaperDetailResponse,
+    PaperLookupMatch,
+    PaperLookupRequest,
+    PaperLookupResponse,
+    PaperSummary,
+    PingResponse,
     StatusUpdateRequest,
     StatusUpdateResponse,
 )
@@ -23,29 +21,54 @@ from ..models.schemas import (
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
 
-@router.get("/collections", response_model=list[CollectionItem])
-def list_collections(
-    zot: ZoteroService = Depends(get_zotero_service),
-    idx: IndexService = Depends(get_index_service),
-):
+@router.get("/ping")
+def ping_papers(idx: IndexDep) -> PingResponse:
+    """Lightweight SQLite-only reachability check returning indexed paper count."""
+    return PingResponse(status="ok", paper_count=idx.count_papers())
+
+
+@router.post("/lookup")
+def lookup_paper(payload: PaperLookupRequest, idx: IndexDep) -> PaperLookupResponse:
+    """Exact lookup in SQLite index by normalized DOI, arXiv ID, title, or raw query."""
+    result = idx.lookup_paper(
+        doi=payload.doi,
+        arxiv_id=payload.arxiv_id,
+        title=payload.title,
+        query=payload.query,
+    )
+    paper = PaperLookupMatch(**result["paper"]) if result["paper"] else None
+    return PaperLookupResponse(
+        found=result["found"],
+        match_type=result["match_type"],
+        paper=paper,
+    )
+
+
+@router.get("/collections")
+def list_collections(zot: ZoteroDep, idx: IndexDep) -> list[CollectionItem]:
     """List all Zotero collections (served from SQLite index; auto-populated if empty)."""
     if idx.count_collections() == 0:
         cols = zot.get_collections()
         idx.replace_collections(cols)
-        return cols
-    return idx.list_collections()
+        return [CollectionItem(**c) for c in cols]
+    return [CollectionItem(**c) for c in idx.list_collections()]
 
 
-@router.get("", response_model=list[PaperSummary])
+@router.get("")
 def list_papers(
-    collection_key: str | None = Query(default=None, description="Filter by Zotero collection key"),
-    tag: str | None = Query(default=None, description="Filter by Zotero tag"),
-    status: str | None = Query(default=None, description="Filter by 'read' or 'unread' (based on Obsidian note)"),
-    limit: int = Query(default=2000, ge=1, le=10000),
-    zot: ZoteroService = Depends(get_zotero_service),
-    obs: ObsidianService = Depends(get_obsidian_service),
-    idx: IndexService = Depends(get_index_service),
-):
+    zot: ZoteroDep,
+    obs: ObsidianDep,
+    idx: IndexDep,
+    collection_key: Annotated[
+        str | None, Query(description="Filter by Zotero collection key")
+    ] = None,
+    tag: Annotated[str | None, Query(description="Filter by Zotero tag")] = None,
+    status: Annotated[
+        str | None,
+        Query(description="Filter by 'read' or 'unread' (based on Obsidian note)"),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=10000)] = 2000,
+) -> list[PaperSummary]:
     """List papers from the SQLite index (auto-populates from Zotero + Obsidian on first run)."""
     if idx.count_papers() == 0:
         idx.rebuild_from_sources(zot, obs)
@@ -59,64 +82,89 @@ def list_papers(
     return [PaperSummary(**row) for row in rows]
 
 
-@router.get("/{citekey}", response_model=PaperDetailResponse)
+@router.get("/{citekey}")
 def get_paper_note(
     citekey: str,
-    obs: ObsidianService = Depends(get_obsidian_service),
-):
+    obs: ObsidianDep,
+    idx: IndexDep,
+) -> PaperDetailResponse:
     """Retrieve the parsed Obsidian note (frontmatter + markdown body) for a paper."""
-    note = obs.get_literature_note(citekey)
+    try:
+        note = obs.get_literature_note(citekey)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
     if not note:
-        raise HTTPException(status_code=404, detail=f"Obsidian note for '@{citekey}' not found.")
-    return PaperDetailResponse(**note)
+        raise HTTPException(
+            status_code=404, detail=f"Obsidian note for '@{citekey}' not found."
+        )
+
+    zotero_key = note["metadata"].get("zotero_key")
+    if not zotero_key:
+        indexed = idx.get_paper_by_citekey(citekey)
+        if indexed:
+            zotero_key = indexed.get("key")
+
+    return PaperDetailResponse(zotero_key=zotero_key, **note)
 
 
-@router.patch("/{citekey}/bonus", response_model=BonusUpdateResponse)
+@router.patch("/{citekey}/bonus")
 def update_manual_bonus(
     citekey: str,
     payload: BonusUpdateRequest,
-    obs: ObsidianService = Depends(get_obsidian_service),
-    idx: IndexService = Depends(get_index_service),
-):
-    """Adjust manual_bonus in an Obsidian note and recalculate its priority_score."""
-    note_path = obs.lit_dir / f"@{citekey}.md"
-    if not note_path.exists():
-        raise HTTPException(status_code=404, detail=f"Obsidian note for '@{citekey}' not found.")
+    obs: ObsidianDep,
+    idx: IndexDep,
+) -> BonusUpdateResponse:
+    """Adjust manual_bonus in an Obsidian note (or index) and recalculate priority_score."""
+    try:
+        result = obs.update_bonus(
+            citekey, payload.manual_bonus, LLMService.calculate_priority_score
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
-    post = frontmatter.loads(note_path.read_text(encoding="utf-8", errors="ignore"))
-    old_bonus = float(post.metadata.get("manual_bonus", 0.0) or 0.0)
-    old_score = float(post.metadata.get("priority_score", 0.0) or 0.0)
+    if result is not None:
+        idx.update_bonus(citekey, result["manual_bonus"], result["priority_score"])
+        return BonusUpdateResponse(
+            citekey=citekey,
+            manual_bonus=result["manual_bonus"],
+            priority_score=result["priority_score"],
+        )
+
+    indexed = idx.get_paper_by_citekey(citekey)
+    if not indexed:
+        raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")
+
     new_bonus = round(payload.manual_bonus, 1)
-    new_score = round(old_score - old_bonus + new_bonus, 1)
-
-    post.metadata["manual_bonus"] = new_bonus
-    post.metadata["priority_score"] = new_score
-    note_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
-    idx.update_bonus(citekey, new_bonus, new_score)
-
+    scores = LLMService.calculate_priority_score(
+        relevance_score=indexed.get("relevance_score", 0.0),
+        total_citations=indexed.get("scite_total_citations", 0),
+        year=indexed.get("year"),
+        manual_bonus=new_bonus,
+    )
+    idx.update_bonus(citekey, new_bonus, scores["priority_score"])
     return BonusUpdateResponse(
         citekey=citekey,
         manual_bonus=new_bonus,
-        priority_score=new_score,
+        priority_score=scores["priority_score"],
     )
 
 
-@router.patch("/{citekey}/status", response_model=StatusUpdateResponse)
+@router.patch("/{citekey}/status")
 def update_paper_status(
     citekey: str,
     payload: StatusUpdateRequest,
-    obs: ObsidianService = Depends(get_obsidian_service),
-    idx: IndexService = Depends(get_index_service),
-):
+    obs: ObsidianDep,
+    idx: IndexDep,
+) -> StatusUpdateResponse:
     """Manually mark a paper as 'read' or 'unread' (persists across future syncs)."""
-    note_path = obs.lit_dir / f"@{citekey}.md"
-    if not note_path.exists():
-        raise HTTPException(status_code=404, detail=f"Obsidian note for '@{citekey}' not found.")
+    try:
+        updated = obs.update_status(citekey, payload.status)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
-    post = frontmatter.loads(note_path.read_text(encoding="utf-8", errors="ignore"))
-    post.metadata["status"] = payload.status
-    post.metadata["status_override"] = payload.status
-    note_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
+    if not updated and not idx.get_paper_by_citekey(citekey):
+        raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")
+
     idx.update_status(citekey, payload.status)
-
     return StatusUpdateResponse(citekey=citekey, status=payload.status)

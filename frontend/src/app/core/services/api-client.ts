@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Injectable, inject, signal } from '@angular/core';
+import { Observable, tap } from 'rxjs';
 import {
   AnalyzePaperResult,
   BonusUpdateResponse,
@@ -8,6 +8,7 @@ import {
   HealthStatus,
   PaperDetailResponse,
   PaperSummary,
+  ResearchFocusListResponse,
   StatusUpdateResponse,
   SyncAllResponse,
   SyncPaperResult,
@@ -16,7 +17,9 @@ import {
 @Injectable({ providedIn: 'root' })
 export class ApiClient {
   private readonly http = inject(HttpClient);
-  private readonly baseUrl = 'http://localhost:8000/api';
+  private readonly baseUrl = '/api';
+
+  readonly syncVersion = signal(0);
 
   getHealth(): Observable<HealthStatus> {
     return this.http.get<HealthStatus>(`${this.baseUrl}/health`);
@@ -58,9 +61,30 @@ export class ApiClient {
   }
 
   syncAll(forceFull = false): Observable<SyncAllResponse> {
-    return this.http.post<SyncAllResponse>(`${this.baseUrl}/sync`, null, {
-      params: new HttpParams().set('force_full', String(forceFull)),
+    return this.http
+      .post<SyncAllResponse>(`${this.baseUrl}/sync`, null, {
+        params: new HttpParams().set('force_full', String(forceFull)),
+      })
+      .pipe(tap(() => this.syncVersion.update((v) => v + 1)));
+  }
+
+  getResearchFocuses(activeOnly = false): Observable<ResearchFocusListResponse> {
+    return this.http.get<ResearchFocusListResponse>(`${this.baseUrl}/config/research-focuses`, {
+      params: new HttpParams().set('active_only', String(activeOnly)),
     });
+  }
+
+  addResearchFocus(title: string, description = ''): Observable<ResearchFocusListResponse> {
+    return this.http.post<ResearchFocusListResponse>(`${this.baseUrl}/config/research-focuses`, {
+      title,
+      description,
+    });
+  }
+
+  deleteResearchFocus(focusId: string): Observable<ResearchFocusListResponse> {
+    return this.http.delete<ResearchFocusListResponse>(
+      `${this.baseUrl}/config/research-focuses/${encodeURIComponent(focusId)}`,
+    );
   }
 
   getPaperDetail(citekey: string): Observable<PaperDetailResponse> {

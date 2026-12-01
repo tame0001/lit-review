@@ -1,5 +1,5 @@
 import { DecimalPipe } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -49,6 +49,15 @@ export interface HistogramBin {
 export class ReadingQueue implements OnInit {
   private readonly api = inject(ApiClient);
   private readonly snackBar = inject(MatSnackBar);
+
+  constructor() {
+    effect(() => {
+      const version = this.api.syncVersion();
+      if (version > 0) {
+        untracked(() => this.loadData());
+      }
+    });
+  }
 
   protected readonly displayedColumns = ['score', 'paper', 'status', 'llm', 'citations', 'tags'];
 
@@ -207,7 +216,7 @@ export class ReadingQueue implements OnInit {
   }
 
   adjustBonus(paper: PaperSummary, delta: number): void {
-    if (!paper.has_obsidian_note || this.updatingCitekey() === paper.citekey) {
+    if (this.updatingCitekey() === paper.citekey) {
       return;
     }
     const nextBonus = Math.round((paper.manual_bonus + delta) * 10) / 10;

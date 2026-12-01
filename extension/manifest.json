@@ -16,7 +16,9 @@
   ],
   "host_permissions": [
     "http://localhost:8000/*",
-    "http://127.0.0.1:8000/*"
+    "http://127.0.0.1:8000/*",
+    "https://lit-review.localhost/*",
+    "https://api.lit-review.localhost/*"
   ],
   "action": {
     "default_popup": "popup/popup.html",
@@ -40,7 +42,9 @@
         "http://localhost/*",
         "http://127.0.0.1/*",
         "https://localhost/*",
-        "https://127.0.0.1/*"
+        "https://127.0.0.1/*",
+        "https://lit-review.localhost/*",
+        "https://api.lit-review.localhost/*"
       ],
       "js": [
         "shared/extract-utils.js",

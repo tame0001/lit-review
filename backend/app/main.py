@@ -5,26 +5,40 @@ Run locally:
     uvicorn app.main:app --app-dir backend --reload --port 8000
 """
 
-from fastapi import FastAPI, Depends
+import os
+from pathlib import Path
+import tomllib
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .dependencies import get_zotero_service, get_obsidian_service
-from .services.zotero_service import ZoteroService
-from .services.obsidian_service import ObsidianService
+from .config import REPO_ROOT
+from .dependencies import ObsidianDep, ZoteroDep
 from .models.schemas import HealthResponse
 from .routers import papers, sync, config
+
+
+def _load_app_version() -> str:
+    """Read the project version directly from root pyproject.toml."""
+    pyproject = REPO_ROOT / "pyproject.toml"
+    try:
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        return str(data["project"]["version"])
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return "0.0.0"
+
 
 app = FastAPI(
     title="Literature Review Cockpit API",
     description="Backend API bridging Zotero, Scite.ai, and Obsidian.",
-    version="0.1.0",
+    version=_load_app_version(),
 )
 
-# Enable CORS for local Angular development server
+# Enable CORS for local Angular development server and Caddy local origin
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:4200",
         "http://127.0.0.1:4200",
+        "https://lit-review.localhost",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -36,11 +50,8 @@ app.include_router(sync.router)
 app.include_router(config.router)
 
 
-@app.get("/api/health", response_model=HealthResponse, tags=["system"])
-def health_check(
-    zot: ZoteroService = Depends(get_zotero_service),
-    obs: ObsidianService = Depends(get_obsidian_service),
-):
+@app.get("/api/health", tags=["system"])
+def health_check(zot: ZoteroDep, obs: ObsidianDep) -> HealthResponse:
     """Check API health, Zotero localhost/cloud mode, and Obsidian vault availability."""
     status = zot.refresh_connection_status()
     return HealthResponse(
@@ -50,3 +61,18 @@ def health_check(
         obsidian_vault_exists=obs.vault_path.exists(),
         obsidian_vault_path=str(obs.vault_path),
     )
+
+
+_serve_frontend = os.environ.get("LIT_REVIEW_SERVE_FRONTEND", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+_frontend_dist = Path(
+    os.environ.get(
+        "LIT_REVIEW_FRONTEND_DIST",
+        str(REPO_ROOT / "frontend" / "dist" / "frontend" / "browser"),
+    )
+)
+if _serve_frontend and _frontend_dist.is_dir():
+    app.frontend("/", directory=_frontend_dist, fallback="index.html")

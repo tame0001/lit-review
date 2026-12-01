@@ -54,9 +54,22 @@ export interface StatusUpdateResponse {
 
 export interface PaperDetailResponse {
   citekey: string;
+  zotero_key: string | null;
   metadata: Record<string, unknown>;
   content: string;
   path: string;
+}
+
+export interface ResearchFocusItem {
+  id: string;
+  title: string;
+  description: string;
+  active: boolean;
+}
+
+export interface ResearchFocusListResponse {
+  focuses: ResearchFocusItem[];
+  updated_at: string;
 }
 
 export interface SyncPaperResult {

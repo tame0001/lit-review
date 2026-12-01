@@ -182,31 +182,29 @@
                 <span class="score-badge">
                   {{ paper.priority_score | number: '1.1-1' }}
                 </span>
-                @if (paper.has_obsidian_note) {
-                  <div class="bonus-controls">
-                    <button
-                      type="button"
-                      class="bonus-btn"
-                      [disabled]="updatingCitekey() === paper.citekey"
-                      (click)="adjustBonus(paper, -5)"
-                      title="Decrease manual bonus by 5"
-                    >
-                      -5
-                    </button>
-                    <span class="bonus-val" title="Manual bonus">
-                      {{ paper.manual_bonus >= 0 ? '+' : '' }}{{ paper.manual_bonus }}
-                    </span>
-                    <button
-                      type="button"
-                      class="bonus-btn"
-                      [disabled]="updatingCitekey() === paper.citekey"
-                      (click)="adjustBonus(paper, 5)"
-                      title="Increase manual bonus by 5"
-                    >
-                      +5
-                    </button>
-                  </div>
-                }
+                <div class="bonus-controls">
+                  <button
+                    type="button"
+                    class="bonus-btn"
+                    [disabled]="updatingCitekey() === paper.citekey"
+                    (click)="adjustBonus(paper, -5)"
+                    title="Decrease manual bonus by 5"
+                  >
+                    -5
+                  </button>
+                  <span class="bonus-val" title="Manual bonus">
+                    {{ paper.manual_bonus >= 0 ? '+' : '' }}{{ paper.manual_bonus }}
+                  </span>
+                  <button
+                    type="button"
+                    class="bonus-btn"
+                    [disabled]="updatingCitekey() === paper.citekey"
+                    (click)="adjustBonus(paper, 5)"
+                    title="Increase manual bonus by 5"
+                  >
+                    +5
+                  </button>
+                </div>
               </div>
             </td>
           </ng-container>

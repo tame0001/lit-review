@@ -1,0 +1,104 @@
+<section class="focuses-page">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Research Focuses</h1>
+      <p class="page-subtitle">
+        Topics configured here guide LLM relevance scoring (0–50 pts) for incoming papers.
+      </p>
+    </div>
+  </div>
+
+  <!-- Add / Update Form -->
+  <mat-card appearance="outlined">
+    <mat-card-content>
+      <h2 class="section-heading">Add or Update Research Focus</h2>
+      <form class="focus-form" (ngSubmit)="addFocus()">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="title-field">
+          <mat-label>Topic Title (min 3 chars)</mat-label>
+          <input
+            matInput
+            name="title"
+            required
+            minlength="3"
+            placeholder="e.g. Hyperspectral Crop Stress"
+            [ngModel]="newTitle()"
+            (ngModelChange)="newTitle.set($event)"
+          />
+        </mat-form-field>
+
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="desc-field">
+          <mat-label>Description / Guiding Questions</mat-label>
+          <textarea
+            matInput
+            name="description"
+            rows="2"
+            placeholder="Key methods, datasets, or research questions..."
+            [ngModel]="newDescription()"
+            (ngModelChange)="newDescription.set($event)"
+          ></textarea>
+        </mat-form-field>
+
+        <button
+          matButton="filled"
+          type="submit"
+          [disabled]="saving() || newTitle().trim().length < 3"
+        >
+          <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">add</mat-icon>
+          <span>{{ saving() ? 'Saving...' : 'Save Focus' }}</span>
+        </button>
+      </form>
+    </mat-card-content>
+  </mat-card>
+
+  <!-- List -->
+  @if (error()) {
+    <mat-card appearance="outlined" class="state-card error-state" role="alert">
+      <mat-card-content>
+        <p>{{ error() }}</p>
+        <button matButton="filled" type="button" (click)="loadFocuses()">Retry</button>
+      </mat-card-content>
+    </mat-card>
+  } @else if (loading()) {
+    <mat-card appearance="outlined" class="state-card">
+      <mat-card-content>
+        <mat-progress-bar mode="indeterminate" aria-label="Loading research focuses" />
+      </mat-card-content>
+    </mat-card>
+  } @else if (focuses().length === 0) {
+    <mat-card appearance="outlined" class="state-card">
+      <mat-card-content>
+        No research focuses configured yet. Add one above to guide LLM scoring.
+      </mat-card-content>
+    </mat-card>
+  } @else {
+    <div class="focuses-grid">
+      @for (focus of focuses(); track focus.id) {
+        <mat-card appearance="outlined" class="focus-card">
+          <mat-card-content>
+            <div class="focus-row">
+              <div class="focus-info">
+                <div class="focus-title-row">
+                  <h3 class="focus-title">{{ focus.title }}</h3>
+                  <span class="focus-id">{{ focus.id }}</span>
+                </div>
+                @if (focus.description) {
+                  <p class="focus-desc">{{ focus.description }}</p>
+                }
+              </div>
+
+              <button
+                matIconButton
+                type="button"
+                aria-label="Remove focus"
+                [disabled]="deletingId() === focus.id"
+                (click)="removeFocus(focus.id)"
+              >
+                <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">delete</mat-icon>
+              </button>
+            </div>
+          </mat-card-content>
+        </mat-card>
+      }
+    </div>
+  }
+</section>

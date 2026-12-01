@@ -17,20 +17,20 @@ from pathlib import Path
 
 KEYRING_SERVICE_NAME = "lit-review"
 
-# Determine repository root directory (where the 'obsidian' symlink lives)
+# Determine repository root directory and shared data directory
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+DATA_DIR = Path(os.environ.get("LIT_REVIEW_DATA_DIR", str(REPO_ROOT))).resolve()
 
 
 class Settings:
     def __init__(self):
-        # Default to the 'obsidian' symlink in the repository root
-        default_vault_path = REPO_ROOT / "obsidian"
+        # Default to the 'obsidian' symlink in DATA_DIR
+        default_vault_path = DATA_DIR / "obsidian"
         self.obsidian_vault_path: str = os.environ.get(
-            "OBSIDIAN_VAULT_PATH",
-            str(default_vault_path)
+            "OBSIDIAN_VAULT_PATH", str(default_vault_path)
         )
         self.zotero_library_type: str = os.environ.get("ZOTERO_LIBRARY_TYPE", "user")
-        self.research_focus_path: Path = REPO_ROOT / "research_focus.json"
+        self.research_focus_path: Path = DATA_DIR / "research_focus.json"
 
     def get_research_focuses(self, active_only: bool = False) -> dict[str, Any]:
         """Read all research focuses from research_focus.json."""
@@ -50,7 +50,9 @@ class Settings:
             "focuses": focuses,
             "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
-        self.research_focus_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        self.research_focus_path.write_text(
+            json.dumps(data, indent=2) + "\n", encoding="utf-8"
+        )
         return data
 
     def add_research_focus(self, title: str, description: str = "") -> dict[str, Any]:

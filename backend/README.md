@@ -29,6 +29,8 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
 - `GET /api/health` — Backend status, Zotero localhost/cloud availability, and Obsidian vault check.
 
 ### Papers (`backend/app/routers/papers.py`)
+- `GET /api/papers/ping` — Lightweight SQLite-only reachability check (`status`, `paper_count`) without probing Zotero.
+- `POST /api/papers/lookup` — Exact normalized paper lookup by `doi`, `arxiv_id`, `title`, or pasted `query` string.
 - `GET /api/papers` — List ranked papers from SQLite index (`collection_key`, `tag`, `status`, `limit` up to `10000`).
 - `GET /api/papers/collections` — List Zotero collections.
 - `GET /api/papers/{citekey}` — Retrieve parsed Obsidian note (`metadata`, `content`, `path`).

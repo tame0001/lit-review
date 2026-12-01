@@ -74,7 +74,12 @@
         return true;
       }
       const host = parsed.hostname.toLowerCase();
-      return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+      return (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host === '127.0.0.1' ||
+        host === '[::1]'
+      );
     } catch {
       return true;
     }

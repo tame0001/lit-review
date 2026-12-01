@@ -1,0 +1,9 @@
+https://lit-review.localhost {
+	tls internal
+	reverse_proxy 127.0.0.1:28101
+}
+
+https://api.lit-review.localhost {
+	tls internal
+	reverse_proxy 127.0.0.1:28101
+}

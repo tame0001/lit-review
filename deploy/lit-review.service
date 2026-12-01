@@ -1,0 +1,15 @@
+[Unit]
+Description=Literature Review Cockpit (FastAPI + Angular SPA)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/local-services/lit-review
+Environment=LIT_REVIEW_DATA_DIR=%h/github/lit-review
+Environment=LIT_REVIEW_SERVE_FRONTEND=1
+ExecStart=%h/.local/share/local-services/lit-review/.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 28101
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

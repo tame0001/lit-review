@@ -62,6 +62,7 @@ flowchart LR
 - **[CITATION_FINDER_SPEC.md](CITATION_FINDER_SPEC.md)** — Planned two-stage Citation Finder spec and roadmap.
 - **[CHANGELOG.md](CHANGELOG.md)** — Release history across backend, frontend, and Chrome extension.
 - **[extension/README.md](extension/README.md)** — Local Chrome extension features, architecture, and unpacked install guide.
+- **[deploy/README.md](deploy/README.md)** — Background local release setup (`systemd --user` + Caddy `*.localhost`).
 
 ---
 
@@ -77,6 +78,7 @@ make sync        # Run Zotero -> Scite -> Obsidian + SQLite incremental delta sy
 make analyze     # Run LLM scoring & extraction on unanalyzed papers only
 make citations   # Refresh Scite citation counts and recalculate priority scores
 make bump V=0.2.0 # Bump unified version across backend, frontend, and extension
+make deploy      # Deploy latest GitHub release tag to local background service
 ```
 
 ---

@@ -215,18 +215,45 @@
             @if (sec.lines.length === 0) {
               <p class="muted-copy">No entries recorded.</p>
             } @else {
-              <ul class="section-list">
+              <div class="section-entries">
                 @for (line of sec.lines; track $index) {
-                  <li>
-                    <span>{{ line.text }}</span>
-                    @if (line.linkUrl) {
-                      <a class="deep-link" [href]="line.linkUrl">
-                        ({{ line.linkLabel }})
-                      </a>
-                    }
-                  </li>
+                  @if (line.kind === 'blockquote') {
+                    <blockquote class="entry-blockquote">
+                      @if (line.label) {
+                        <strong>{{ line.label }}:</strong>
+                      }
+                      <span>{{ line.text }}</span>
+                    </blockquote>
+                  } @else if (line.kind === 'paragraph') {
+                    <p class="entry-paragraph">
+                      @if (line.label) {
+                        <strong>{{ line.label }}:</strong>
+                      }
+                      <span>{{ line.text }}</span>
+                    </p>
+                  } @else {
+                    <div
+                      class="entry-bullet"
+                      [class.is-sub-bullet]="line.kind === 'sub-bullet'"
+                    >
+                      <span class="bullet-dot" aria-hidden="true">
+                        {{ line.kind === 'sub-bullet' ? '◦' : '•' }}
+                      </span>
+                      <div class="bullet-body">
+                        @if (line.label) {
+                          <strong>{{ line.label }}:</strong>
+                        }
+                        <span>{{ line.text }}</span>
+                        @if (line.linkUrl) {
+                          <a class="deep-link" [href]="line.linkUrl">
+                            ({{ line.linkLabel }})
+                          </a>
+                        }
+                      </div>
+                    </div>
+                  }
                 }
-              </ul>
+              </div>
             }
           </mat-card-content>
         </mat-card>

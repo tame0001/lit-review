@@ -32,6 +32,7 @@ class PaperSummary(BaseModel):
     collections: list[str] = []
     has_obsidian_note: bool = False
     status: str = "unread"
+    relevance_score: float = 0.0
     priority_score: float = 0.0
     manual_bonus: float = 0.0
     llm_analyzed: bool = False
@@ -41,7 +42,7 @@ class PaperSummary(BaseModel):
 
 
 class BonusUpdateRequest(BaseModel):
-    manual_bonus: float = Field(..., description="New manual bonus score adjustment")
+    manual_bonus: float = Field(description="New manual bonus score adjustment")
 
 
 class BonusUpdateResponse(BaseModel):
@@ -61,6 +62,7 @@ class StatusUpdateResponse(BaseModel):
 
 class PaperDetailResponse(BaseModel):
     citekey: str
+    zotero_key: str | None = None
     metadata: dict[str, Any]
     content: str
     path: str
@@ -89,3 +91,36 @@ class AnalyzePaperResult(BaseModel):
     priority_score: float = 0.0
     llm_source: str = "neither"
     path: str | None = None
+
+
+class RefreshCitationsResponse(BaseModel):
+    checked: int
+    updated: int
+
+
+class PingResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    paper_count: int
+
+
+class PaperLookupRequest(BaseModel):
+    doi: str | None = None
+    arxiv_id: str | None = None
+    title: str | None = None
+    query: str | None = None
+
+
+class PaperLookupMatch(BaseModel):
+    citekey: str
+    title: str
+    author_short: str | None = None
+    year: int | None = None
+    doi: str | None = None
+    status: str = "unread"
+    has_obsidian_note: bool = False
+
+
+class PaperLookupResponse(BaseModel):
+    found: bool
+    match_type: Literal["doi", "arxiv", "title", "none"]
+    paper: PaperLookupMatch | None = None

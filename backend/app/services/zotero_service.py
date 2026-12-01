@@ -29,11 +29,11 @@ from ..config import settings
 class ZoteroService:
     LOCAL_URL = "http://localhost:23119/api/users/0"
     COLOR_MAP = {
-        "#ffd400": "finding",      # Yellow: Core findings / takeaways
-        "#5fb236": "method",       # Green: Methodology, datasets, models
-        "#ff6666": "limitation",   # Red/Pink: Limitations, weaknesses, gaps
-        "#a28ae5": "quote",        # Purple: Verbatim quotes for citation
-        "#2ea8e5": "context",      # Blue: Background / context
+        "#ffd400": "finding",  # Yellow: Core findings / takeaways
+        "#5fb236": "method",  # Green: Methodology, datasets, models
+        "#ff6666": "limitation",  # Red/Pink: Limitations, weaknesses, gaps
+        "#a28ae5": "quote",  # Purple: Verbatim quotes for citation
+        "#2ea8e5": "context",  # Blue: Background / context
     }
 
     def __init__(
@@ -63,7 +63,9 @@ class ZoteroService:
         # Initialize cloud client as backup/foundation
         self.cloud_client: zotero.Zotero | None = None
         if self.library_id and self.api_key:
-            self.cloud_client = zotero.Zotero(self.library_id, self.library_type, self.api_key)
+            self.cloud_client = zotero.Zotero(
+                self.library_id, self.library_type, self.api_key
+            )
 
         # Check local connection and emit status/warning
         self.refresh_connection_status()
@@ -80,14 +82,18 @@ class ZoteroService:
             if resp.status_code == 200:
                 self.is_local_available = True
                 self.active_mode = "local"
-                print("✓ [ZoteroService] Connected to Zotero Localhost API (fast, offline-ready).")
+                print(
+                    "✓ [ZoteroService] Connected to Zotero Localhost API (fast, offline-ready)."
+                )
                 return {"mode": "local", "local_available": True}
         except Exception:
             pass
 
         self.is_local_available = False
         self.active_mode = "cloud"
-        print("⚠️ [ZoteroService] WARNING: Localhost API unreachable (Zotero desktop closed?). Falling back to Cloud API.")
+        print(
+            "⚠️ [ZoteroService] WARNING: Localhost API unreachable (Zotero desktop closed?). Falling back to Cloud API."
+        )
         return {"mode": "cloud", "local_available": False}
 
     # -------------------------------------------------------------------------
@@ -135,19 +141,27 @@ class ZoteroService:
                     params["itemType"] = kwargs["itemType"]
                 if "tag" in kwargs:
                     params["tag"] = kwargs["tag"]
-                return self._local_get_paginated("items", params, max_items=requested_limit)
+                return self._local_get_paginated(
+                    "items", params, max_items=requested_limit
+                )
             except Exception as e:
                 print(f"Local query failed ({e}); falling back to cloud.")
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError("Cloud client unavailable: Zotero credentials missing in keyring.")
+            raise RuntimeError(
+                "Cloud client unavailable: Zotero credentials missing in keyring."
+            )
         if requested_limit > 100:
             cloud_kwargs = {k: v for k, v in kwargs.items() if k != "limit"}
-            return self.cloud_client.everything(self.cloud_client.items(**cloud_kwargs))[:requested_limit]
+            return self.cloud_client.everything(
+                self.cloud_client.items(**cloud_kwargs)
+            )[:requested_limit]
         return self.cloud_client.items(**kwargs)
 
-    def _get_collection_items_raw(self, collection_key: str, **kwargs) -> list[dict[str, Any]]:
+    def _get_collection_items_raw(
+        self, collection_key: str, **kwargs
+    ) -> list[dict[str, Any]]:
         """Fetch collection items using local API if available, else cloud."""
         requested_limit = int(kwargs.get("limit", 10000))
         if self.is_local_available:
@@ -156,13 +170,17 @@ class ZoteroService:
                 if "itemType" in kwargs:
                     params["itemType"] = kwargs["itemType"]
                 return self._local_get_paginated(
-                    f"collections/{collection_key}/items", params, max_items=requested_limit
+                    f"collections/{collection_key}/items",
+                    params,
+                    max_items=requested_limit,
                 )
             except Exception:
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError("Cloud client unavailable: Zotero credentials missing in keyring.")
+            raise RuntimeError(
+                "Cloud client unavailable: Zotero credentials missing in keyring."
+            )
         if requested_limit > 100:
             cloud_kwargs = {k: v for k, v in kwargs.items() if k != "limit"}
             return self.cloud_client.everything(
@@ -174,13 +192,13 @@ class ZoteroService:
         """Fetch child items (attachments, notes, annotations)."""
         if self.is_local_available:
             try:
-                return self._local_get(f"items/{item_key}/children")
+                return self._local_get_paginated(f"items/{item_key}/children")
             except Exception:
                 self.refresh_connection_status()
 
         if not self.cloud_client:
             raise RuntimeError("Cloud client unavailable.")
-        return self.cloud_client.children(item_key)
+        return self.cloud_client.everything(self.cloud_client.children(item_key))
 
     # -------------------------------------------------------------------------
     # Feature 2 Helpers
@@ -219,7 +237,9 @@ class ZoteroService:
         """Extract Better BibTeX citation key from 'extra' or generate fallback."""
         extra = data.get("extra", "")
         if extra:
-            match = re.search(r"(?:Citation Key|bibtex):\s*([A-Za-z0-9_-]+)", extra, re.IGNORECASE)
+            match = re.search(
+                r"(?:Citation Key|bibtex):\s*([A-Za-z0-9_.:+-]+)", extra, re.IGNORECASE
+            )
             if match:
                 return match.group(1)
 
@@ -227,14 +247,33 @@ class ZoteroService:
         author = self._extract_first_author_lastname(data.get("creators"))
         year = self._extract_year(data.get("date")) or ""
         title = data.get("title", "")
-        
+
         # Standard Better BibTeX skip words list
         skip_words = {
-            "a", "an", "the", "for", "towards", "on", "in", "of", "and", "to",
-            "with", "using", "from", "by", "as", "at", "into", "through", "during"
+            "a",
+            "an",
+            "the",
+            "for",
+            "towards",
+            "on",
+            "in",
+            "of",
+            "and",
+            "to",
+            "with",
+            "using",
+            "from",
+            "by",
+            "as",
+            "at",
+            "into",
+            "through",
+            "during",
         }
         words = [re.sub(r"[^\w]", "", w) for w in title.split()]
-        sig_words = [w.capitalize() for w in words if w.lower() not in skip_words and len(w) > 1]
+        sig_words = [
+            w.capitalize() for w in words if w.lower() not in skip_words and len(w) > 1
+        ]
         title_part = "".join(sig_words[:3]) or "Paper"
         return f"{author}{title_part}{year}"
 
@@ -242,7 +281,7 @@ class ZoteroService:
         data = item.get("data", {})
         key = data.get("key", "")
         creators = data.get("creators", [])
-        
+
         return {
             "key": key,
             "version": item.get("version"),
@@ -258,7 +297,11 @@ class ZoteroService:
             "publication": data.get("publicationTitle"),
             "abstract": data.get("abstractNote"),
             "collections": data.get("collections", []),
-            "tags": [t.get("tag") for t in data.get("tags", [])],
+            "tags": [
+                re.sub(r"\s+", "-", t["tag"].strip())
+                for t in data.get("tags", [])
+                if isinstance(t.get("tag"), str) and t["tag"].strip()
+            ],
             "num_children": item.get("meta", {}).get("numChildren", 0),
         }
 
@@ -302,14 +345,18 @@ class ZoteroService:
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError("Cloud client unavailable: Zotero credentials missing in keyring.")
+            raise RuntimeError(
+                "Cloud client unavailable: Zotero credentials missing in keyring."
+            )
         return self.cloud_client.item(item_key)
 
     def get_paper_metadata(self, item_key: str) -> dict[str, Any]:
         """Fetch normalized metadata for a single paper by item key."""
         return self._parse_item(self.get_item_raw(item_key))
 
-    def get_changes_since(self, since_version: int | None = None) -> tuple[list[dict[str, Any]], int]:
+    def get_changes_since(
+        self, since_version: int | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
         """
         Fetch all library items (papers, attachments, annotations) modified since `since_version`.
         Handles pagination and returns (items, latest_library_version).
@@ -326,7 +373,9 @@ class ZoteroService:
                     if since_version is not None:
                         params["since"] = since_version
 
-                    resp = self.http_client.get(f"{self.LOCAL_URL}/items", params=params)
+                    resp = self.http_client.get(
+                        f"{self.LOCAL_URL}/items", params=params
+                    )
                     resp.raise_for_status()
 
                     if "Last-Modified-Version" in resp.headers:
@@ -335,7 +384,9 @@ class ZoteroService:
                     batch = resp.json()
                     all_items.extend(batch)
 
-                    total_results = int(resp.headers.get("Total-Results", len(all_items)))
+                    total_results = int(
+                        resp.headers.get("Total-Results", len(all_items))
+                    )
                     start += len(batch)
                     if not batch or start >= total_results:
                         break
@@ -346,13 +397,18 @@ class ZoteroService:
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError("Cloud client unavailable: Zotero credentials missing in keyring.")
+            raise RuntimeError(
+                "Cloud client unavailable: Zotero credentials missing in keyring."
+            )
 
         kwargs: dict[str, Any] = {}
         if since_version is not None:
             kwargs["since"] = since_version
         all_items = self.cloud_client.everything(self.cloud_client.items(**kwargs))
-        if hasattr(self.cloud_client, "request") and self.cloud_client.request is not None:
+        if (
+            hasattr(self.cloud_client, "request")
+            and self.cloud_client.request is not None
+        ):
             lmv = self.cloud_client.request.headers.get("Last-Modified-Version")
             if lmv:
                 latest_version = int(lmv)
@@ -367,7 +423,7 @@ class ZoteroService:
         """Retrieve primary paper items (excluding standalone attachments/notes)."""
         kwargs = {
             "limit": limit,
-            "itemType": "-attachment || note",
+            "itemType": "-attachment -note -annotation",
         }
         if tag:
             kwargs["tag"] = tag
@@ -391,13 +447,15 @@ class ZoteroService:
         """Find PDF child attachments for a given paper item key."""
         children = self._get_children_raw(item_key)
         pdf_attachments = [
-            c for c in children
+            c
+            for c in children
             if c.get("data", {}).get("itemType") == "attachment"
             and c.get("data", {}).get("contentType") == "application/pdf"
         ]
         if not pdf_attachments:
             pdf_attachments = [
-                c for c in children
+                c
+                for c in children
                 if c.get("data", {}).get("itemType") == "attachment"
                 and c.get("data", {}).get("filename", "").lower().endswith(".pdf")
             ]
@@ -470,16 +528,23 @@ class ZoteroService:
 
         annotations_result = []
 
+        all_local_annots: list[dict[str, Any]] | None = None
+        if self.is_local_available:
+            try:
+                all_local_annots = self._local_get_paginated(
+                    "items", {"itemType": "annotation"}
+                )
+            except Exception:
+                all_local_annots = None
+
         for pdf in pdf_attachments:
             pdf_key = pdf["data"]["key"]
-            raw_annots = []
-
-            if self.is_local_available:
-                try:
-                    all_annots = self._local_get("items", {"itemType": "annotation", "limit": 10000})
-                    raw_annots = [a for a in all_annots if a.get("data", {}).get("parentItem") == pdf_key]
-                except Exception:
-                    raw_annots = self._get_children_raw(pdf_key)
+            if all_local_annots is not None:
+                raw_annots = [
+                    a
+                    for a in all_local_annots
+                    if a.get("data", {}).get("parentItem") == pdf_key
+                ]
             else:
                 raw_annots = self._get_children_raw(pdf_key)
 
@@ -501,17 +566,19 @@ class ZoteroService:
                     f"?page={page}&annotation={ann_key}"
                 )
 
-                annotations_result.append({
-                    "key": ann_key,
-                    "pdf_key": pdf_key,
-                    "paper_key": item_key,
-                    "text": text,
-                    "comment": comment or None,
-                    "color_hex": color_hex,
-                    "category": category,
-                    "page": page,
-                    "deep_link": deep_link,
-                })
+                annotations_result.append(
+                    {
+                        "key": ann_key,
+                        "pdf_key": pdf_key,
+                        "paper_key": item_key,
+                        "text": text,
+                        "comment": comment or None,
+                        "color_hex": color_hex,
+                        "category": category,
+                        "page": page,
+                        "deep_link": deep_link,
+                    }
+                )
 
         annotations_result.sort(key=lambda x: x["page"])
         return annotations_result

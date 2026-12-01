@@ -20,7 +20,7 @@ import math
 from pathlib import Path
 from typing import Any
 import frontmatter
-from ..config import REPO_ROOT, settings
+from ..config import DATA_DIR, settings
 from .zotero_service import ZoteroService
 from .scite_service import SciteService
 from .obsidian_service import ObsidianService
@@ -43,7 +43,9 @@ class SyncService:
         self.scite = scite_service or SciteService()
         self.obs = obsidian_service or ObsidianService()
         self.idx = index_service or IndexService()
-        self.state_path = Path(state_path) if state_path else (REPO_ROOT / ".sync_state.json")
+        self.state_path = (
+            Path(state_path) if state_path else (DATA_DIR / ".sync_state.json")
+        )
 
     # -------------------------------------------------------------------------
     # Sync State Persistence
@@ -62,7 +64,9 @@ class SyncService:
     # -------------------------------------------------------------------------
     # Parent Resolution for Delta Items
     # -------------------------------------------------------------------------
-    def _resolve_affected_paper_keys(self, changed_items: list[dict[str, Any]]) -> set[str]:
+    def _resolve_affected_paper_keys(
+        self, changed_items: list[dict[str, Any]]
+    ) -> set[str]:
         """
         Given raw Zotero items modified since last sync (papers, attachments, annotations),
         resolve the set of top-level Paper keys that need to be checked/synced.
@@ -104,7 +108,11 @@ class SyncService:
                 parent_key = data.get("parentItem")
                 if parent_key:
                     parent_item = get_cached_item(parent_key)
-                    if parent_item and parent_item.get("data", {}).get("itemType") not in self.EXCLUDED_ITEM_TYPES:
+                    if (
+                        parent_item
+                        and parent_item.get("data", {}).get("itemType")
+                        not in self.EXCLUDED_ITEM_TYPES
+                    ):
                         paper_keys.add(parent_key)
 
         return paper_keys
@@ -143,7 +151,10 @@ class SyncService:
         existing_note = self.obs.get_literature_note(paper["citekey"])
         existing_meta = existing_note.get("metadata", {}) if existing_note else {}
         if existing_note and not force:
-            if "scite_supporting" in existing_meta and "scite_total_citations" in existing_meta:
+            if (
+                "scite_supporting" in existing_meta
+                and "scite_total_citations" in existing_meta
+            ):
                 scite_metrics = {
                     "supporting": existing_meta.get("scite_supporting", 0),
                     "contrasting": existing_meta.get("scite_contrasting", 0),
@@ -156,23 +167,49 @@ class SyncService:
 
         priority_scores = None
         if existing_note and "priority_score" in existing_meta:
+            new_total = int(
+                scite_metrics.get("total", scite_metrics.get("total_citations", 0)) or 0
+            )
             old_total = int(existing_meta.get("scite_total_citations", 0) or 0)
-            new_total = int(scite_metrics.get("total", scite_metrics.get("total_citations", 0)) or 0)
             old_priority = float(existing_meta.get("priority_score", 0.0) or 0.0)
             old_bonus = float(existing_meta.get("manual_bonus", 0.0) or 0.0)
-            new_priority = round(
-                old_priority - self._citation_score(old_total) + self._citation_score(new_total),
-                1,
+            if (
+                "relevance_score" in existing_meta
+                and existing_meta.get("relevance_score") is not None
+            ):
+                relevance_score = float(existing_meta["relevance_score"] or 0.0)
+            else:
+                base = LLMService.calculate_priority_score(
+                    0.0,
+                    total_citations=old_total,
+                    year=paper.get("year"),
+                    manual_bonus=0.0,
+                )
+                relevance_score = (
+                    max(
+                        0.0, round(old_priority - base["priority_score"] - old_bonus, 1)
+                    )
+                    if existing_meta.get("llm_analyzed")
+                    else 0.0
+                )
+            priority_scores = LLMService.calculate_priority_score(
+                relevance_score=relevance_score,
+                total_citations=new_total,
+                year=paper.get("year"),
+                manual_bonus=old_bonus,
             )
-            priority_scores = {
-                "priority_score": new_priority,
-                "manual_bonus": old_bonus,
-            }
+
+        contrasting_snippets = (
+            self.scite.get_contrasting_snippets(paper.get("doi"))
+            if scite_metrics.get("contrasting", 0) > 0 and paper.get("doi")
+            else []
+        )
 
         note_path = self.obs.create_or_update_literature_note(
             paper_metadata=paper,
             annotations=annotations,
             scite_metrics=scite_metrics,
+            contrasting_snippets=contrasting_snippets,
             priority_scores=priority_scores,
         )
         self._upsert_paper_index(paper)
@@ -226,7 +263,9 @@ class SyncService:
         unless `force=True`.
         """
         if research_focuses is None:
-            research_focuses = settings.get_research_focuses(active_only=True)["focuses"]
+            research_focuses = settings.get_research_focuses(active_only=True)[
+                "focuses"
+            ]
 
         paper = self.zot.get_paper_metadata(paper_key)
         citekey = paper["citekey"]
@@ -246,7 +285,11 @@ class SyncService:
         existing_note = self.obs.get_literature_note(citekey)
         existing_meta = existing_note.get("metadata", {}) if existing_note else {}
 
-        if "scite_supporting" in existing_meta and "scite_total_citations" in existing_meta and not force:
+        if (
+            "scite_supporting" in existing_meta
+            and "scite_total_citations" in existing_meta
+            and not force
+        ):
             scite_metrics = {
                 "supporting": existing_meta.get("scite_supporting", 0),
                 "contrasting": existing_meta.get("scite_contrasting", 0),
@@ -292,15 +335,24 @@ class SyncService:
         manual_bonus = float(existing_meta.get("manual_bonus", 0.0) or 0.0)
         priority_scores = llm.calculate_priority_score(
             relevance_score=relevance_score,
-            total_citations=scite_metrics.get("total", scite_metrics.get("total_citations", 0)),
+            total_citations=scite_metrics.get(
+                "total", scite_metrics.get("total_citations", 0)
+            ),
             year=paper.get("year"),
             manual_bonus=manual_bonus,
+        )
+
+        contrasting_snippets = (
+            self.scite.get_contrasting_snippets(paper.get("doi"))
+            if scite_metrics.get("contrasting", 0) > 0 and paper.get("doi")
+            else []
         )
 
         note_path = self.obs.create_or_update_literature_note(
             paper_metadata=paper,
             annotations=annotations,
             scite_metrics=scite_metrics,
+            contrasting_snippets=contrasting_snippets,
             llm_insights=llm_insights,
             llm_source=llm_source,
             priority_scores=priority_scores,
@@ -309,7 +361,7 @@ class SyncService:
 
         return {
             "key": paper_key,
-            "citekey": citekey,
+            "citekey": paper["citekey"],
             "status": "analyzed",
             "priority_score": priority_scores["priority_score"],
             "llm_source": llm_source,
@@ -328,7 +380,9 @@ class SyncService:
         and rate-limited by `LLMService` to stay under Purdue GenAI's 20 req/min limit).
         """
         if research_focuses is None:
-            research_focuses = settings.get_research_focuses(active_only=True)["focuses"]
+            research_focuses = settings.get_research_focuses(active_only=True)[
+                "focuses"
+            ]
 
         raw_items = self.zot._get_items_raw()
         keys = [
@@ -358,7 +412,9 @@ class SyncService:
         checked = 0
         updated = 0
         for md_file in sorted(self.obs.lit_dir.glob("@*.md")):
-            post = frontmatter.loads(md_file.read_text(encoding="utf-8", errors="ignore"))
+            post = frontmatter.loads(
+                md_file.read_text(encoding="utf-8", errors="ignore")
+            )
             doi = post.metadata.get("doi")
             citekey = post.metadata.get("citekey") or md_file.stem.lstrip("@")
             if not doi:
@@ -368,12 +424,36 @@ class SyncService:
             tallies = self.scite.get_tallies(doi)
             new_total = int(tallies.get("total", 0) or 0)
             old_total = int(post.metadata.get("scite_total_citations", 0) or 0)
-
-            old_cit_score = self._citation_score(old_total)
-            new_cit_score = self._citation_score(new_total)
             old_priority = float(post.metadata.get("priority_score", 0.0) or 0.0)
-            new_priority = round(old_priority - old_cit_score + new_cit_score, 1)
+            old_bonus = float(post.metadata.get("manual_bonus", 0.0) or 0.0)
+            year = post.metadata.get("year")
 
+            if (
+                "relevance_score" in post.metadata
+                and post.metadata.get("relevance_score") is not None
+            ):
+                relevance_score = float(post.metadata["relevance_score"] or 0.0)
+            else:
+                base = LLMService.calculate_priority_score(
+                    0.0, total_citations=old_total, year=year, manual_bonus=0.0
+                )
+                relevance_score = (
+                    max(
+                        0.0, round(old_priority - base["priority_score"] - old_bonus, 1)
+                    )
+                    if post.metadata.get("llm_analyzed")
+                    else 0.0
+                )
+
+            scores = LLMService.calculate_priority_score(
+                relevance_score=relevance_score,
+                total_citations=new_total,
+                year=year,
+                manual_bonus=old_bonus,
+            )
+            new_priority = scores["priority_score"]
+
+            post.metadata["relevance_score"] = relevance_score
             post.metadata["scite_supporting"] = int(tallies.get("supporting", 0) or 0)
             post.metadata["scite_contrasting"] = int(tallies.get("contrasting", 0) or 0)
             post.metadata["scite_mentioning"] = int(tallies.get("mentioning", 0) or 0)

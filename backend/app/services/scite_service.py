@@ -1,7 +1,7 @@
 """
 Scite.ai Service
 ----------------
-This service handles integration with the Scite.ai API to provide citation 
+This service handles integration with the Scite.ai API to provide citation
 context and research impact metrics.
 Uses httpx2 for standardized HTTP client requests.
 
@@ -9,7 +9,7 @@ Credentials are securely retrieved via the system keyring (backend/app/config.py
 
 Feature List:
 1. Fetch Citation Tallies: Get supporting, mentioning, and contrasting citation counts for a given DOI.
-2. Get Contrasting Snippets: Extract specific text snippets where other authors have 
+2. Get Contrasting Snippets: Extract specific text snippets where other authors have
    disputed or contrasted a paper's findings (critical for research gap identification).
 3. Batch Processing: Ability to process lists of DOIs for triage prioritization.
 4. Caching: Cache API responses locally to minimize redundant requests and respect rate limits.
@@ -25,7 +25,9 @@ class SciteService:
 
     def __init__(self, api_key: str | None = None, timeout: float = 15.0):
         self.api_key = api_key or settings.scite_api_key
-        self.headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        self.headers = (
+            {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        )
         self.timeout = timeout
         self.client = httpx2.Client(headers=self.headers, timeout=self.timeout)
 
@@ -61,7 +63,9 @@ class SciteService:
             return []
 
         try:
-            resp = self.client.get(f"{self.BASE_URL}/citations/{doi}?classification=contrasting")
+            resp = self.client.get(
+                f"{self.BASE_URL}/citations/{doi}?classification=contrasting"
+            )
             if resp.status_code == 200:
                 data = resp.json()
                 return [

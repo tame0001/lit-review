@@ -20,20 +20,26 @@ class ResearchFocusListResponse(BaseModel):
 
 
 class ResearchFocusCreateRequest(BaseModel):
-    title: str = Field(..., min_length=3, description="Short title of the research topic")
-    description: str = Field(default="", description="Details/questions to guide LLM scoring")
+    title: str = Field(min_length=3, description="Short title of the research topic")
+    description: str = Field(
+        default="", description="Details/questions to guide LLM scoring"
+    )
 
 
 @router.get("/research-focuses", response_model=ResearchFocusListResponse)
 def list_research_focuses(active_only: bool = False):
     """List all active (or all) research focuses stored in research_focus.json."""
-    return ResearchFocusListResponse(**settings.get_research_focuses(active_only=active_only))
+    return ResearchFocusListResponse(
+        **settings.get_research_focuses(active_only=active_only)
+    )
 
 
 @router.post("/research-focuses", response_model=ResearchFocusListResponse)
 def add_research_focus(payload: ResearchFocusCreateRequest):
     """Add or update a research focus."""
-    return ResearchFocusListResponse(**settings.add_research_focus(payload.title, payload.description))
+    return ResearchFocusListResponse(
+        **settings.add_research_focus(payload.title, payload.description)
+    )
 
 
 @router.delete("/research-focuses/{focus_id}", response_model=ResearchFocusListResponse)
@@ -41,5 +47,7 @@ def remove_research_focus(focus_id: str):
     """Remove a completed research focus by ID."""
     before = settings.get_research_focuses()["focuses"]
     if not any(f.get("id") == focus_id for f in before):
-        raise HTTPException(status_code=404, detail=f"Research focus '{focus_id}' not found.")
+        raise HTTPException(
+            status_code=404, detail=f"Research focus '{focus_id}' not found."
+        )
     return ResearchFocusListResponse(**settings.remove_research_focus(focus_id))

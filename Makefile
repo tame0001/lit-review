@@ -1,4 +1,4 @@
-.PHONY: help backend frontend dev sync analyze citations test bump
+.PHONY: help backend frontend dev sync analyze citations test bump deploy
 
 help:
 	@echo "Available commands:"
@@ -10,6 +10,7 @@ help:
 	@echo "  make citations  - Refresh Scite citation counts and recalculate priority scores"
 	@echo "  make test       - Run backend unit tests and frontend Vitest suite"
 	@echo "  make bump V=X.Y.Z - Bump unified version across pyproject.toml, frontend, and extension"
+	@echo "  make deploy     - Checkout latest GitHub release tag into ~/.local/share/local-services/lit-review and restart service (optional REF=...)"
 
 backend:
 	uv run uvicorn app.main:app --app-dir backend --reload --port 8000
@@ -51,3 +52,6 @@ bump:
 		exit 1; \
 	fi
 	uv run python scripts/bump_version.py "$(V)"
+
+deploy:
+	uv run --no-sync python scripts/deploy.py $(if $(REF),--ref "$(REF)",)

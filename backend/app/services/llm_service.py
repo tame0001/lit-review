@@ -45,14 +45,8 @@ class LLMService:
     ):
         self.model = model
         self.api_key = api_key or settings.genai_api_key
-        if not self.api_key:
-            raise ValueError(
-                "Missing GENAI_API_KEY: Store it in system keyring via "
-                "'keyring set lit-review GENAI_API_KEY'."
-            )
-
         self.headers = {
-            "Authorization": f"Bearer {self.api_key}",
+            **({"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}),
             "Content-Type": "application/json",
             "Accept-Encoding": "gzip, deflate",
         }
@@ -60,18 +54,34 @@ class LLMService:
         self.max_concurrency = max(1, min(10, max_concurrency))
         self._concurrency_sem = threading.BoundedSemaphore(self.max_concurrency)
 
+    def _require_api_key(self) -> None:
+        if not self.api_key:
+            self.api_key = settings.genai_api_key
+            if self.api_key:
+                self.client.headers["Authorization"] = f"Bearer {self.api_key}"
+        if not self.api_key:
+            raise RuntimeError(
+                "Missing GENAI_API_KEY: Store it in system keyring via "
+                "'keyring set lit-review GENAI_API_KEY'."
+            )
+
     def verify_connection(self) -> dict[str, Any]:
         """
         Feature 1: Verify Purdue GenAI Studio connectivity and retrieve available models.
         """
         try:
+            self._require_api_key()
             resp = self.client.get(f"{self.BASE_URL}/models")
             resp.raise_for_status()
             payload = resp.json()
 
             # OpenAI-compatible / OpenWebUI responses typically wrap models under "data"
-            raw_models = payload.get("data", payload if isinstance(payload, list) else [])
-            model_ids = [m.get("id") for m in raw_models if isinstance(m, dict) and m.get("id")]
+            raw_models = payload.get(
+                "data", payload if isinstance(payload, list) else []
+            )
+            model_ids = [
+                m.get("id") for m in raw_models if isinstance(m, dict) and m.get("id")
+            ]
 
             return {
                 "status": "connected",
@@ -88,6 +98,7 @@ class LLMService:
 
     def _chat_json(self, prompt: str, temperature: float = 0.1) -> dict[str, Any]:
         """Send a concurrency-capped chat completion request and parse JSON."""
+        self._require_api_key()
         body = {
             "model": self.model,
             "temperature": temperature,
@@ -102,7 +113,15 @@ class LLMService:
         fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", content, re.DOTALL)
         if fenced:
             content = fenced.group(1)
-        return json.loads(content)
+        else:
+            brace_match = re.search(r"\{.*\}", content, re.DOTALL)
+            if brace_match:
+                content = brace_match.group(0)
+
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"LLM returned invalid JSON: {e}") from e
 
     def run_parallel(
         self,
@@ -116,10 +135,14 @@ class LLMService:
         """
         if not items:
             return []
-        workers = min(len(items), max_workers or self.max_concurrency, self.max_concurrency)
+        workers = min(
+            len(items), max_workers or self.max_concurrency, self.max_concurrency
+        )
         results: list[Any] = [None] * len(items)
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            future_to_idx = {executor.submit(worker_fn, item): idx for idx, item in enumerate(items)}
+            future_to_idx = {
+                executor.submit(worker_fn, item): idx for idx, item in enumerate(items)
+            }
             for future in as_completed(future_to_idx):
                 idx = future_to_idx[future]
                 results[idx] = future.result()
@@ -137,18 +160,21 @@ class LLMService:
         Returns: {'relevance_score': float, 'matched_focus': str, 'rationale': str}
         """
         if not research_focuses:
-            return {"relevance_score": 0.0, "matched_focus": "", "rationale": "No active research focuses."}
+            return {
+                "relevance_score": 0.0,
+                "matched_focus": "",
+                "rationale": "No active research focuses.",
+            }
 
         focus_list = "\n".join(
-            f"- {f.get('title')}: {f.get('description', '')}"
-            for f in research_focuses
+            f"- {f.get('title')}: {f.get('description', '')}" for f in research_focuses
         )
         prompt = f"""Rate how relevant this academic paper is to ANY of the user's active research focuses.
 Active Research Focuses:
 {focus_list}
 
 Paper Title: {title}
-Paper Abstract: {abstract or 'No abstract provided.'}
+Paper Abstract: {abstract or "No abstract provided."}
 
 Return ONLY a valid JSON object with these exact keys:
 - "rating": integer from 0 to 5 (0 = completely unrelated, 1 = tangential, 3 = moderately relevant, 5 = directly addresses a research focus)
@@ -174,7 +200,9 @@ Return ONLY a valid JSON object with these exact keys:
         Calculate total priority score (high-to-low ranking, no tiers):
         total = relevance (0-50) + citations (0-35) + recency (0-15) + manual_bonus
         """
-        citation_score = min(35.0, round(11.5 * math.log10(max(0, total_citations) + 1), 1))
+        citation_score = min(
+            35.0, round(11.5 * math.log10(max(0, total_citations) + 1), 1)
+        )
 
         recency_score = 0.0
         if year:
@@ -186,7 +214,9 @@ Return ONLY a valid JSON object with these exact keys:
             elif age <= 5:
                 recency_score = 5.0
 
-        total = round(relevance_score + citation_score + recency_score + manual_bonus, 1)
+        total = round(
+            relevance_score + citation_score + recency_score + manual_bonus, 1
+        )
         return {
             "priority_score": total,
             "relevance_score": relevance_score,
@@ -201,8 +231,10 @@ Return ONLY a valid JSON object with these exact keys:
         Strip trailing References/Bibliography and, for very long papers, preserve
         both the beginning (Abstract, Intro, Methods, Results) and end (Discussion, Limitations, Conclusion).
         """
-        ref_match = re.search(r"\n\s*(?:References|Bibliography)\s*\n", text, re.IGNORECASE)
-        body = text[:ref_match.start()] if ref_match else text
+        ref_match = re.search(
+            r"\n\s*(?:References|Bibliography)\s*\n", text, re.IGNORECASE
+        )
+        body = text[: ref_match.start()] if ref_match else text
         if len(body) <= max_chars:
             return body
         head = int(max_chars * 0.7)
@@ -250,10 +282,13 @@ Paper Text:
         method_of_study, key_findings, and limitations in one LLM call.
         """
         prepared_text = self._prepare_paper_text(text)
-        focus_list = "\n".join(
-            f"- {f.get('title')}: {f.get('description', '')}"
-            for f in research_focuses
-        ) or "- None provided"
+        focus_list = (
+            "\n".join(
+                f"- {f.get('title')}: {f.get('description', '')}"
+                for f in research_focuses
+            )
+            or "- None provided"
+        )
 
         prompt = f"""Analyze the following academic paper: rate its relevance to the user's active research focuses AND extract structured research insights.
 
@@ -292,4 +327,6 @@ Paper Text:
         """
         Feature 4: Synthesize recurring limitations across multiple papers into candidate research gaps.
         """
-        raise NotImplementedError("Feature 4: Cross-Paper Gap Synthesis not implemented")
+        raise NotImplementedError(
+            "Feature 4: Cross-Paper Gap Synthesis not implemented"
+        )
