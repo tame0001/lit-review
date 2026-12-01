@@ -1,4 +1,4 @@
-.PHONY: help backend frontend dev sync analyze citations
+.PHONY: help backend frontend dev sync analyze citations test bump
 
 help:
 	@echo "Available commands:"
@@ -8,6 +8,8 @@ help:
 	@echo "  make sync       - Run Zotero -> Scite -> Obsidian incremental delta sync"
 	@echo "  make analyze    - Run LLM pipeline on unanalyzed papers"
 	@echo "  make citations  - Refresh Scite citation counts and recalculate priority scores"
+	@echo "  make test       - Run backend unit tests and frontend Vitest suite"
+	@echo "  make bump V=X.Y.Z - Bump unified version across pyproject.toml, frontend, and extension"
 
 backend:
 	uv run uvicorn app.main:app --app-dir backend --reload --port 8000
@@ -34,7 +36,18 @@ sync:
 	PYTHONPATH=backend uv run python -c "from app.services.sync_service import SyncService; print(SyncService().sync_all_changes())"
 
 analyze:
-	PYTHONPATH=backend uv run python -c "from collections import Counter; from app.services.sync_service import SyncService; from app.services.llm_service import LLMService; res = SyncService().analyze_library(LLMService(), force=False, max_workers=6); print('Summary:', dict(Counter(r['status'] for r in res)))"
+	PYTHONPATH=backend uv run python -c "from collections import Counter; from app.services.sync_service import SyncService; from app.services.llm_service import LLMService; res = SyncService().analyze_library(LLMService(), force=False, max_workers=10); print('Summary:', dict(Counter(r['status'] for r in res)))"
 
 citations:
 	PYTHONPATH=backend uv run python -c "from app.services.sync_service import SyncService; print(SyncService().refresh_citations())"
+
+test:
+	PYTHONPATH=backend uv run python -m unittest discover -s backend/tests -v
+	cd frontend && npm test -- --watch=false
+
+bump:
+	@if [ -z "$(V)" ]; then \
+		echo "Usage: make bump V=0.2.0"; \
+		exit 1; \
+	fi
+	uv run python scripts/bump_version.py "$(V)"

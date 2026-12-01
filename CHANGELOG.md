@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses a single unified [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`) number across the **Backend** (`pyproject.toml`), **Frontend** (`frontend/package.json`), and **Chrome Extension** (`extension/manifest.json`).
+
+---
+
+## [0.2.0]
+
+### Added
+- **Extension:** Local Manifest V3 Chrome extension (`extension/`) with 3-tier academic page detection (`<meta>`, JSON-LD `ScholarlyArticle`, and academic/PDF URLs), 5-state toolbar badge (`✓` Read, `IN` Unread, `NEW` Not in DB, `!` Backend unreachable, blank for general pages), toolbar popup with exact manual lookup & URL settings, and right-click context menu (**Check in Lit Review**) with Shadow-DOM toast and Chrome notification fallback.
+- **Backend:** SQLite-only `GET /api/papers/ping` and `POST /api/papers/lookup` endpoints backed by normalized `doi_normalized` and `title_normalized` columns/indexes and automatic backfill in `.lit_review_index.db`.
+- **Tooling:** Unified `make bump V=X.Y.Z` version helper (`scripts/bump_version.py`) and dynamic version loading from `pyproject.toml` in FastAPI.
+
+---
+
+## [0.1.0]
+
+### Added
+- **Backend:** FastAPI cockpit bridging Zotero Localhost/Cloud APIs, Scite.ai citation tallies, Purdue GenAI (`qwen3.8:27b`) relevance scoring and extraction, non-destructive Obsidian `@citekey.md` notes, and `.lit_review_index.db` SQLite WAL read cache.
+- **Frontend:** Angular v22 + Angular Material web UI with ranked Reading Queue, Paper Detail view, inline `manual_bonus` / `status` editing, and Research Focuses management.

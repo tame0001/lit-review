@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Lit Review Paper Checker</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="" width="20" height="20">
+        <h1>Lit Review</h1>
+      </div>
+      <div id="backend-pill" class="status-pill status-neutral" role="status" aria-live="polite">
+        Checking…
+      </div>
+    </header>
+
+    <section id="offline-banner" class="offline-banner" role="alert" hidden>
+      <div class="offline-copy">
+        <strong>Backend unreachable</strong>
+        <span>Start with <code>make backend</code></span>
+      </div>
+      <button type="button" id="retry-btn" class="btn btn-secondary">Retry</button>
+    </section>
+
+    <section class="card" aria-labelledby="current-page-heading">
+      <div class="card-header">
+        <h2 id="current-page-heading">Current Page</h2>
+        <button type="button" id="recheck-btn" class="btn btn-ghost">Re-check</button>
+      </div>
+      <div id="page-status" class="card-body" aria-live="polite"></div>
+    </section>
+
+    <search class="card">
+      <form id="manual-form" aria-labelledby="manual-heading" novalidate>
+        <div class="card-header">
+          <h2 id="manual-heading">Manual Lookup</h2>
+        </div>
+        <div class="field">
+          <label for="manual-query">DOI, doi.org URL, arXiv ID, or exact title</label>
+          <div class="input-row">
+            <input
+              type="search"
+              id="manual-query"
+              name="query"
+              placeholder="e.g. 10.1016/j.compag.2007.07.001"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="search"
+              required
+            >
+            <button type="submit" id="manual-submit" class="btn btn-primary">Check</button>
+          </div>
+          <p id="manual-error" class="error-text" role="status" hidden></p>
+        </div>
+        <div id="manual-result" class="manual-result" aria-live="polite" hidden></div>
+      </form>
+    </search>
+
+    <details class="settings-panel" id="settings-panel">
+      <summary>Settings</summary>
+      <form id="settings-form" aria-labelledby="settings-heading" class="settings-form">
+        <h2 id="settings-heading" class="visually-hidden">Extension Settings</h2>
+        <div class="field">
+          <label for="backend-url">Backend URL</label>
+          <input
+            type="url"
+            id="backend-url"
+            name="backendUrl"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          >
+        </div>
+        <div class="field">
+          <label for="frontend-url">Web UI URL</label>
+          <input
+            type="url"
+            id="frontend-url"
+            name="frontendUrl"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          >
+        </div>
+        <div class="settings-actions">
+          <button type="submit" id="save-settings-btn" class="btn btn-secondary">Save</button>
+          <span id="settings-status" class="status-note" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+    </details>
+  </main>
+
+  <script src="../shared/extract-utils.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

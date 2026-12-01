@@ -34,6 +34,7 @@ flowchart LR
 
 - `backend/` — FastAPI application (`app/main.py`, `app/routers/`, `app/services/`, `app/models/`).
 - `frontend/` — Angular v22.2 + Angular Material web application (`src/app/core/`, `src/app/features/`).
+- `extension/` — Local Manifest V3 Chrome extension for checking papers in `.lit_review_index.db` as you browse.
 - `obsidian/` — Symlink to your private Dropbox Obsidian vault (`01-Literature/`, `02-Concepts/`, `03-Research-Gaps/`).
 - `research_focus.json` — Active research topics used for LLM relevance scoring.
 - `Makefile` — Shortcuts for running servers, syncing, analyzing, and refreshing citations.
@@ -46,6 +47,8 @@ flowchart LR
 - **[AGENTS.md](AGENTS.md)** — Root instructions and invariants for coding agents.
 - **[frontend/AGENTS.md](frontend/AGENTS.md)** — Angular-specific coding rules for agents.
 - **[CODE_AUDIT.md](CODE_AUDIT.md)** — Active 4-phase code audit and refactoring roadmap.
+- **[CHANGELOG.md](CHANGELOG.md)** — Release history across backend, frontend, and Chrome extension.
+- **[extension/README.md](extension/README.md)** — Local Chrome extension features, architecture, and unpacked install guide.
 
 ---
 
@@ -60,6 +63,7 @@ make frontend    # Start Angular frontend only (npm start)
 make sync        # Run Zotero -> Scite -> Obsidian + SQLite incremental delta sync
 make analyze     # Run LLM scoring & extraction on unanalyzed papers only
 make citations   # Refresh Scite citation counts and recalculate priority scores
+make bump V=0.2.0 # Bump unified version across backend, frontend, and extension
 ```
 
 ---
@@ -70,8 +74,38 @@ make citations   # Refresh Scite citation counts and recalculate priority scores
 - `GET /api/papers/{citekey}` — Parsed Obsidian note + metadata
 - `POST /api/sync` — Incremental Zotero → Scite → Obsidian delta sync
 - `GET` / `POST` / `DELETE /api/config/research-focuses` — Manage active research topics
+- `GET /api/papers/ping` & `POST /api/papers/lookup` — Lightweight backend reachability & exact paper lookup for the Chrome extension
 
 See **[backend/README.md](backend/README.md)** for the full endpoint list.
+
+---
+
+## 🧩 Chrome Extension (Paper Library Checker)
+
+A local-only Manifest V3 Chrome extension (`extension/`) that tells you while browsing whether a paper is already in `.lit_review_index.db`.
+
+### Features
+- **Automatic Paper Detection:** Reads structured `<meta>` tags (`citation_doi`, `citation_title`, `citation_arxiv_id`, `prism.doi`, DOI `dc.identifier`), JSON-LD `ScholarlyArticle`, and academic URLs (including `doi.org`, `arxiv.org/abs|pdf`, PubMed, and publisher DOI paths) with negligible page-load overhead (`document_idle`).
+- **5-State Toolbar Badge:**
+  - Green `✓` — Paper is in your DB and marked **Read**
+  - Blue `IN` — Paper is in your DB and marked **Unread**
+  - Slate `NEW` — Academic paper detected, **not in DB**
+  - Amber `!` — Academic paper detected, **backend unreachable**
+  - *(blank)* — General webpage
+- **Toolbar Popup:** Shows live backend status (`Online` paper count or `Backend unreachable` banner with **Retry**), current-tab match metadata (`@citekey`, `author_short · year`, `doi`), **Open in Lit Review** / **Copy `@citekey`** actions, an exact **Manual Lookup** box (DOI, `doi.org` URL, arXiv ID, or exact title), and configurable local URLs.
+- **Right-Click Context Menu:** Select any DOI, arXiv ID, or title (or right-click a DOI/arXiv link) → **Check in Lit Review** to get an inline toast on webpages or a Chrome notification on PDF/restricted tabs.
+
+See **[extension/README.md](extension/README.md)** for full details and troubleshooting.
+
+### How to Install (Local Unpacked)
+1. Start the backend server from the repo root:
+   ```bash
+   make backend
+   ```
+   *(Optional: run `make dev` if you also want the web UI on `http://localhost:4200` for **Open in Lit Review** links.)*
+2. Open `chrome://extensions` in Google Chrome and enable **Developer mode** (top-right toggle).
+3. Click **Load unpacked** and select the `extension/` folder in this repository.
+4. Click Chrome's puzzle-piece extensions icon and **pin** **Lit Review Paper Checker** so the status badge stays visible on your toolbar.
 
 ---
 
