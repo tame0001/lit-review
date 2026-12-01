@@ -1,6 +1,18 @@
 # Literature Review & Knowledge Synthesis System
 
-A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**, **Obsidian**, and an **Angular + FastAPI** web UI for paper triage, citation tracking, and research gap discovery.
+A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**, **Obsidian**, an **Angular + FastAPI** web UI, and a local **Chrome extension** for paper triage, citation tracking, and research gap discovery.
+
+## Features
+
+### Current
+- **Zotero & Obsidian Sync:** Syncs papers, citekeys, and color-coded PDF highlights into structured Obsidian notes without overwriting personal reading notes or manual status/bonus overrides.
+- **Priority Ranking & AI Triage:** Scores and summarizes papers against your active research focuses alongside Scite.ai citation signals and recency.
+- **Web Cockpit:** Filterable Reading Queue (by collection, tag, and read status), Paper Detail view with on-demand sync/analysis, and Research Focus management.
+- **Chrome Extension:** Flags academic pages as you browse (`Read`, `Unread`, `New`, or `Backend Offline`), with popup lookup and right-click checking on any page or PDF.
+
+### Planned
+- **Citation Finder ([CITATION_FINDER_SPEC.md](CITATION_FINDER_SPEC.md)):** Two-stage manuscript helper to shortlist relevant papers for a draft claim and verify verbatim quotes with page numbers.
+- **Concept Hubs & Research Gaps:** Browse `02-Concepts/` topic backlinks and `03-Research-Gaps/` contrasting-evidence summaries directly in the web UI.
 
 ## System Architecture
 
@@ -47,6 +59,7 @@ flowchart LR
 - **[AGENTS.md](AGENTS.md)** — Root instructions and invariants for coding agents.
 - **[frontend/AGENTS.md](frontend/AGENTS.md)** — Angular-specific coding rules for agents.
 - **[CODE_AUDIT.md](CODE_AUDIT.md)** — Active 4-phase code audit and refactoring roadmap.
+- **[CITATION_FINDER_SPEC.md](CITATION_FINDER_SPEC.md)** — Planned two-stage Citation Finder spec and roadmap.
 - **[CHANGELOG.md](CHANGELOG.md)** — Release history across backend, frontend, and Chrome extension.
 - **[extension/README.md](extension/README.md)** — Local Chrome extension features, architecture, and unpacked install guide.
 
