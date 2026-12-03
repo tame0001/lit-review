@@ -14,7 +14,7 @@ Meanwhile, your development ports (`:4200` / `:8000` for `make dev`) remain comp
 ### 1. Create the shared local-services directory & clone the release repo
 
 ```bash
-mkdir -p ~/.local/share/local-services/caddy ~/.config/systemd/user
+mkdir -p ~/.local/share/local-services ~/.config/systemd/user
 git clone https://github.com/YOUR_USER/lit-review.git ~/.local/share/local-services/lit-review
 ```
 
@@ -22,14 +22,17 @@ _(Replace `YOUR_USER` with your GitHub username or `git remote get-url origin`.)
 
 ### 2. Configure Caddy (`tls internal`)
 
+Place service snippets in `/etc/caddy/conf.d/` so `/home/tam` can remain private (`0750`) while the `caddy` system user reads them cleanly:
+
 ```bash
-cp deploy/lit-review.caddy ~/.local/share/local-services/caddy/lit-review.caddy
+sudo mkdir -p /etc/caddy/conf.d
+sudo cp deploy/lit-review.caddy /etc/caddy/conf.d/lit-review.caddy
 ```
 
-Add this single line to `/etc/caddy/Caddyfile` (replace `/home/tam` if your username differs):
+Add this single line to `/etc/caddy/Caddyfile`:
 
 ```caddyfile
-import /home/tam/.local/share/local-services/caddy/*.caddy
+import /etc/caddy/conf.d/*.caddy
 ```
 
 Trust Caddy's local root CA once (so Chrome & the Chrome extension accept `https://*.localhost`) and reload Caddy:

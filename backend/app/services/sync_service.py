@@ -311,6 +311,11 @@ class SyncService:
             llm_source = "neither"
             analysis_text = ""
 
+        print(
+            f"→ [LLM] Analyzing @{citekey} ({llm_source}): {paper.get('title', 'Untitled')}",
+            flush=True,
+        )
+
         if analysis_text:
             analysis = llm.analyze_paper_content(
                 title=paper.get("title", ""),

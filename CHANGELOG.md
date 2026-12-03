@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Backend (`make analyze`):** Terminal progress output in `SyncService.analyze_paper()` logging each paper (`@citekey`, `llm_source`, and title with `flush=True`) right before sending it to Purdue GenAI.
+
+---
+
 ## [0.3.0]
 
 ### Added
