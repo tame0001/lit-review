@@ -1,0 +1,349 @@
+"""
+Citation Service
+----------------
+Stage 1 (and later Stage 2) of the Citation Finder pipeline defined in CITATION_FINDER_SPEC.md.
+Screens eligible papers (those indexed in SQLite with an existing Obsidian @citekey.md note)
+using compact priority-ordered paper cards packed dynamically by character/token budget.
+"""
+
+import re
+import time
+from typing import Any
+
+from .index_service import IndexService
+from .llm_service import LLMService
+from .obsidian_service import ObsidianService
+
+
+class CitationService:
+    DEFAULT_MODEL = "gemma4:26b-a4b"
+    DEFAULT_BATCH_MAX_CHARS = 100_000
+    DEFAULT_BATCH_MAX_PAPERS = 80
+    DEFAULT_MAX_CARD_CHARS = 6_000
+    DEFAULT_MAX_WORKERS = 10
+    DEFAULT_WAVE_SIZE = 18
+    DEFAULT_WAVE_WINDOW_SECONDS = 60.0
+
+    _HIGHLIGHT_HEADINGS = (
+        "## 🔬 Methods",
+        "## 💡 Key Findings",
+        "## 📌 Quotes",
+        "## 📖 Context",
+        "## ⚠️ Limitations & Research Gaps",
+        "## ⚪ Other Highlights",
+    )
+
+    def __init__(
+        self,
+        index_service: IndexService | None = None,
+        obsidian_service: ObsidianService | None = None,
+        llm_service: LLMService | None = None,
+    ):
+        self.idx = index_service or IndexService()
+        self.obs = obsidian_service or ObsidianService()
+        self.llm = llm_service or LLMService(model=self.DEFAULT_MODEL)
+
+    @staticmethod
+    def _parse_note_sections(content: str) -> dict[str, str]:
+        """
+        Extract abstract, personal notes, Zotero highlights, and LLM analysis
+        from an Obsidian literature note body while stripping HTML comments and
+        simplifying zotero:// deep links to plain page labels.
+        """
+        cleaned = re.sub(r"<!--[\s\S]*?-->", "", content)
+        cleaned = re.sub(r"\(\[([^\]]+)\]\(zotero://[^)]+\)\)", r"(\1)", cleaned)
+
+        abstract_lines: list[str] = []
+        in_abstract = False
+        sections: dict[str, list[str]] = {}
+        current_heading: str | None = None
+
+        for raw_line in cleaned.splitlines():
+            stripped = raw_line.strip()
+
+            if stripped.startswith("> [!ABSTRACT]"):
+                in_abstract = True
+                current_heading = None
+                continue
+
+            if in_abstract:
+                if stripped.startswith(">"):
+                    line_text = re.sub(r"^>\s?", "", raw_line).strip()
+                    if line_text:
+                        abstract_lines.append(line_text)
+                    continue
+                in_abstract = False
+
+            if raw_line.startswith("## "):
+                current_heading = stripped
+                sections.setdefault(current_heading, [])
+                continue
+
+            if current_heading is not None and stripped:
+                sections[current_heading].append(raw_line.rstrip())
+
+        personal_lines = sections.get(ObsidianService.PERSONAL_NOTES_HEADER, [])
+
+        highlight_blocks: list[str] = []
+        for heading in CitationService._HIGHLIGHT_HEADINGS:
+            lines = [
+                line
+                for line in sections.get(heading, [])
+                if not re.match(r"^\*No .*\*$", line.strip())
+            ]
+            if lines:
+                highlight_blocks.append(f"{heading}\n" + "\n".join(lines))
+
+        llm_lines: list[str] = []
+        for heading, lines in sections.items():
+            if heading.startswith("## 🤖 LLM Analysis") and lines:
+                llm_lines.extend(lines)
+
+        return {
+            "abstract": "\n".join(abstract_lines).strip(),
+            "personal_notes": "\n".join(personal_lines).strip(),
+            "highlights": "\n\n".join(highlight_blocks).strip(),
+            "llm_analysis": "\n".join(llm_lines).strip(),
+        }
+
+    @classmethod
+    def _build_paper_card(
+        cls,
+        paper: dict[str, Any],
+        note_content: str,
+        max_chars: int = DEFAULT_MAX_CARD_CHARS,
+    ) -> dict[str, Any]:
+        """
+        Build a compact screening card prioritizing user notes/highlights over
+        LLM summary and falling back to Abstract when no LLM summary exists.
+        """
+        sections = cls._parse_note_sections(note_content)
+        has_notes = bool(sections["personal_notes"] or sections["highlights"])
+
+        citekey = str(paper.get("citekey", "unknown"))
+        title = str(paper.get("title") or "Untitled")
+        year = paper.get("year")
+        year_label = str(year) if year else "n.d."
+
+        parts: list[str] = [f"[@{citekey}] {title} ({year_label})"]
+
+        if has_notes:
+            parts.append("[USER NOTES & HIGHLIGHTS — PRIORITIZE]")
+            if sections["personal_notes"]:
+                parts.append(f"Personal Notes:\n{sections['personal_notes']}")
+            if sections["highlights"]:
+                parts.append(f"Highlights:\n{sections['highlights']}")
+
+        if sections["llm_analysis"]:
+            parts.append(f"LLM Summary:\n{sections['llm_analysis']}")
+        elif sections["abstract"]:
+            parts.append(f"Abstract:\n{sections['abstract']}")
+
+        card_text = "\n\n".join(parts)
+        if len(card_text) > max_chars:
+            suffix = "\n... [truncated]"
+            cutoff = max(0, max_chars - len(suffix))
+            card_text = card_text[:cutoff].rstrip() + suffix
+
+        return {
+            "key": paper.get("key", ""),
+            "citekey": citekey,
+            "title": title,
+            "authors": paper.get("authors", []),
+            "year": year,
+            "priority_score": float(paper.get("priority_score", 0.0) or 0.0),
+            "has_notes": has_notes,
+            "card_text": card_text,
+        }
+
+    @staticmethod
+    def _pack_batches(
+        cards: list[dict[str, Any]],
+        max_chars: int = DEFAULT_BATCH_MAX_CHARS,
+        max_papers: int = DEFAULT_BATCH_MAX_PAPERS,
+    ) -> list[list[dict[str, Any]]]:
+        """Dynamically pack cards into batches bounded by character budget and paper count."""
+        if not cards:
+            return []
+
+        separator_len = len("\n---\n")
+        batches: list[list[dict[str, Any]]] = []
+        current_batch: list[dict[str, Any]] = []
+        current_chars = 0
+
+        for card in cards:
+            card_len = len(card["card_text"])
+            added_chars = card_len + (separator_len if current_batch else 0)
+            if current_batch and (
+                current_chars + added_chars > max_chars
+                or len(current_batch) >= max_papers
+            ):
+                batches.append(current_batch)
+                current_batch = [card]
+                current_chars = card_len
+            else:
+                current_batch.append(card)
+                current_chars += added_chars
+
+        if current_batch:
+            batches.append(current_batch)
+
+        return batches
+
+    @staticmethod
+    def _parse_score(raw: Any) -> int:
+        """Defensively parse integer relevance rating (0..5) from ints, floats, or strings like '4/5'."""
+        if isinstance(raw, bool):
+            return 0
+        if isinstance(raw, (int, float)):
+            return max(0, min(5, int(round(raw))))
+        if isinstance(raw, str):
+            match = re.search(r"([0-5])", raw.strip())
+            if match:
+                return int(match.group(1))
+        return 0
+
+    def _screen_batch(
+        self, claim: str, batch: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Ask the LLM to score and select candidate papers from one batch against the claim."""
+        cards_by_citekey = {card["citekey"]: card for card in batch}
+        cards_blob = "\n---\n".join(card["card_text"] for card in batch)
+
+        prompt = f"""You are screening academic papers to find the best citations for a manuscript statement or claim.
+
+Target Claim / Context:
+{claim}
+
+Instructions:
+- Evaluate every paper card below against the target claim.
+- Give extra attention to papers marked [USER NOTES & HIGHLIGHTS — PRIORITIZE] when their notes or highlights relate to the claim.
+- Include ONLY papers with relevance score >= 2 (on a 1-5 scale, where 2 = useful background/context, 3 = moderately relevant, 4 = strong support or contrast, 5 = direct primary citation).
+- Use the exact citekey shown in [@citekey] (without the '@' prefix).
+- Return ONLY a valid JSON object of the form:
+{{"matches": [{{"citekey": "...", "score": 1-5, "rationale": "1 concise sentence"}}]}}
+- If no papers in this batch match, return {{"matches": []}}.
+
+Paper Cards:
+{cards_blob}
+"""
+
+        result = self.llm.chat_json(prompt, temperature=0.1)
+        raw_matches = result.get("matches", [])
+        if not isinstance(raw_matches, list):
+            return []
+
+        deduped: dict[str, dict[str, Any]] = {}
+        for entry in raw_matches:
+            if not isinstance(entry, dict):
+                continue
+            raw_ck = str(entry.get("citekey") or "").strip().lstrip("@")
+            card = cards_by_citekey.get(raw_ck)
+            if card is None:
+                continue
+
+            score = self._parse_score(entry.get("score"))
+            if score < 2:
+                continue
+
+            rationale = str(entry.get("rationale") or "").strip()
+            candidate = {
+                "key": card["key"],
+                "citekey": card["citekey"],
+                "title": card["title"],
+                "authors": card["authors"],
+                "year": card["year"],
+                "priority_score": card["priority_score"],
+                "has_notes": card["has_notes"],
+                "score": score,
+                "rationale": rationale,
+            }
+            existing = deduped.get(raw_ck)
+            if existing is None or candidate["score"] > existing["score"]:
+                deduped[raw_ck] = candidate
+
+        return list(deduped.values())
+
+    def screen_citations(
+        self,
+        claim: str,
+        max_candidates: int = 20,
+        max_workers: int = DEFAULT_MAX_WORKERS,
+        batch_max_chars: int = DEFAULT_BATCH_MAX_CHARS,
+        batch_max_papers: int = DEFAULT_BATCH_MAX_PAPERS,
+        wave_size: int = DEFAULT_WAVE_SIZE,
+        wave_window_seconds: float = DEFAULT_WAVE_WINDOW_SECONDS,
+    ) -> dict[str, Any]:
+        """
+        Stage 1: Screen all indexed papers that have an Obsidian note against `claim`
+        using dynamically packed batches in parallel waves to respect rate limits.
+        """
+        clean_claim = claim.strip()
+        if not clean_claim:
+            raise ValueError("Claim cannot be empty.")
+
+        indexed_papers = self.idx.list_papers(limit=10_000)
+        eligible = [p for p in indexed_papers if p.get("has_obsidian_note") is True]
+
+        cards: list[dict[str, Any]] = []
+        for paper in eligible:
+            citekey = str(paper.get("citekey") or "")
+            if not citekey:
+                continue
+            try:
+                note = self.obs.get_literature_note(citekey)
+            except ValueError:
+                continue
+            if not note:
+                continue
+            cards.append(self._build_paper_card(paper, str(note.get("content") or "")))
+
+        batches = self._pack_batches(
+            cards,
+            max_chars=batch_max_chars,
+            max_papers=batch_max_papers,
+        )
+        if not batches:
+            return {
+                "claim": clean_claim,
+                "papers_screened": len(cards),
+                "batches_run": 0,
+                "candidates": [],
+            }
+
+        workers = max(1, min(max_workers, self.DEFAULT_MAX_WORKERS))
+        step = max(1, wave_size)
+        batch_results: list[list[dict[str, Any]]] = []
+        for start in range(0, len(batches), step):
+            wave = batches[start : start + step]
+            wave_results = self.llm.run_parallel(
+                wave,
+                lambda batch: self._screen_batch(clean_claim, batch),
+                max_workers=workers,
+            )
+            batch_results.extend(wave_results)
+            has_more_waves = (start + step) < len(batches)
+            if has_more_waves and wave_window_seconds > 0:
+                time.sleep(wave_window_seconds)
+
+        merged_by_citekey: dict[str, dict[str, Any]] = {}
+        for batch_matches in batch_results:
+            if not batch_matches:
+                continue
+            for match in batch_matches:
+                ck = match["citekey"]
+                existing = merged_by_citekey.get(ck)
+                if existing is None or match["score"] > existing["score"]:
+                    merged_by_citekey[ck] = match
+
+        ranked = sorted(
+            merged_by_citekey.values(),
+            key=lambda m: (-m["score"], -int(m["has_notes"]), -m["priority_score"]),
+        )
+
+        return {
+            "claim": clean_claim,
+            "papers_screened": len(cards),
+            "batches_run": len(batches),
+            "candidates": ranked[:max_candidates],
+        }

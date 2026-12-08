@@ -27,6 +27,7 @@ import json
 import math
 import re
 import threading
+import time
 from datetime import datetime
 from typing import Any, Callable
 import httpx2
@@ -104,10 +105,25 @@ class LLMService:
             "temperature": temperature,
             "messages": [{"role": "user", "content": prompt}],
         }
-        with self._concurrency_sem:
-            resp = self.client.post(f"{self.BASE_URL}/chat/completions", json=body)
-            resp.raise_for_status()
-            content = resp.json()["choices"][0]["message"]["content"].strip()
+        content = ""
+        for attempt in range(3):
+            try:
+                with self._concurrency_sem:
+                    resp = self.client.post(
+                        f"{self.BASE_URL}/chat/completions", json=body
+                    )
+                    resp.raise_for_status()
+                    content = resp.json()["choices"][0]["message"]["content"].strip()
+                break
+            except httpx2.HTTPStatusError as e:
+                is_rate_limit = e.response.status_code == 429 or (
+                    e.response.status_code == 400
+                    and "rate limit" in e.response.text.lower()
+                )
+                if is_rate_limit and attempt < 2:
+                    time.sleep(20.0)
+                    continue
+                raise
 
         # Strip optional markdown code fences (```json ... ```)
         fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", content, re.DOTALL)
@@ -122,6 +138,10 @@ class LLMService:
             return json.loads(content)
         except json.JSONDecodeError as e:
             raise ValueError(f"LLM returned invalid JSON: {e}") from e
+
+    def chat_json(self, prompt: str, temperature: float = 0.1) -> dict[str, Any]:
+        """Public wrapper for sending a concurrency-capped JSON chat completion request."""
+        return self._chat_json(prompt, temperature=temperature)
 
     def run_parallel(
         self,

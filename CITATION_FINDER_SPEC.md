@@ -28,11 +28,11 @@ Narrow hundreds/thousands of papers down to a shortlist of strong citation candi
    - Include **Personal Notes + Highlights** (tagged `[USER NOTES & HIGHLIGHTS — PRIORITIZE]`) when non-empty.
    - Include **LLM Analysis** (or **Abstract** if not LLM-analyzed).
 2. **Dynamic Token-Budget Packing:**
-   - Pack cards into batches up to **`~55,000` characters (~14K tokens)** or **`80` papers max per batch** (whichever comes first).
-   - Papers with heavy highlights/notes naturally take more budget, shrinking that batch automatically; un-annotated papers pack ~60–75 per batch.
-3. **Parallel Execution:**
-   - Run batches via `LLMService.run_parallel(..., max_workers=10)`.
-   - Each batch asks `qwen3.8:27b` to return relevant `@citekey`s scored `1–5` with a 1-sentence reason.
+   - Pack cards into batches up to **`~100,000` characters (~25K tokens)** or **`80` papers max per batch** (whichever comes first).
+   - Papers with heavy highlights/notes naturally take more budget, shrinking that batch automatically.
+3. **Parallel Execution with Wave Pacing:**
+   - Run batches in waves of `18` requests via `LLMService.run_parallel(..., max_workers=10)` using `gemma4:26b-a4b`, sleeping `60s` after each wave when more waves remain (plus a 20s rate-limit retry on Purdue's HTTP `400`/`429`).
+   - Each batch asks `gemma4:26b-a4b` to return relevant `@citekey`s scored `1–5` with a 1-sentence reason.
    - Merge and sort results (`score DESC`, `has_notes DESC`, `priority_score DESC`), returning the top candidates.
 
 ### Checkpoint: Human-in-the-Loop Selection (Web UI)
@@ -53,12 +53,12 @@ Narrow hundreds/thousands of papers down to a shortlist of strong citation candi
 
 We will build and review **one batch at a time**, running `ruff`, `pyright`, `lint`, `format`, and `build` as applicable after each batch.
 
-- [ ] **Batch 1 — Stage 1 Backend Service (Card Builder + Dynamic Batch Screener)**
+- [x] **Batch 1 — Stage 1 Backend Service (Card Builder + Dynamic Batch Screener)**
   - Create `backend/app/services/citation_service.py` with:
     - `_build_paper_card()` (parses `@citekey.md` notes/highlights/LLM summary/abstract)
     - `_pack_batches()` (dynamic char/token budget packer)
-    - `screen_citations(claim, max_candidates=20)` (`max_workers=10`)
-  - Add unit tests for card priority & dynamic batch packing; verify with a live CLI test on a sample claim.
+    - `screen_citations(claim, max_candidates=20)` (`gemma4:26b-a4b`, `100K` batch budget, `max_workers=10`, `18`-request wave cooldown)
+  - Add unit tests for card priority, dynamic batch packing, wave pacing, and rate-limit retry; verify with a live CLI test on a sample claim.
 
 - [ ] **Batch 2 — Stage 2 Backend Service (Full-Text Quote & Page Verifier)**
   - Add `verify_citations(claim, paper_keys)` to `citation_service.py` (`max_workers=10`).

@@ -1,0 +1,364 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import httpx2
+
+from app.services.citation_service import CitationService
+from app.services.index_service import IndexService
+from app.services.llm_service import LLMService
+from app.services.obsidian_service import ObsidianService
+
+
+class TestCitationServiceStage1(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.obs = ObsidianService(self.root / "vault")
+        self.idx = IndexService(self.root / "index.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_parse_note_sections_strips_comments_placeholders_and_zotero_urls(self):
+        body = """
+> [!ABSTRACT]
+> Smallholder farms face credit constraints.
+> Adoption lags behind commercial farms.
+
+## 🔬 Methods
+*No methodology highlights recorded.*
+
+## 💡 Key Findings
+- 🟡 *"Credit access raised adoption by 25%"* ([p. 12](zotero://open-pdf/library/items/PDF1?page=12&annotation=ANN1))
+
+## 📌 Quotes
+*No quote highlights recorded.*
+
+## 🤖 LLM Analysis (Source: full-text)
+- **Method of Study:** Survey of 200 farms.
+
+## 📝 My Personal Reading Notes
+<!-- You can write your personal thoughts, meeting notes, or project ideas here.
+     The sync script will NEVER overwrite this section when updating! -->
+"""
+        parsed = CitationService._parse_note_sections(body)
+        self.assertEqual(
+            parsed["abstract"],
+            "Smallholder farms face credit constraints.\nAdoption lags behind commercial farms.",
+        )
+        self.assertEqual(parsed["personal_notes"], "")
+        self.assertIn("## 💡 Key Findings", parsed["highlights"])
+        self.assertIn("(p. 12)", parsed["highlights"])
+        self.assertNotIn("zotero://", parsed["highlights"])
+        self.assertNotIn("Methods", parsed["highlights"])
+        self.assertIn("Survey of 200 farms.", parsed["llm_analysis"])
+
+    def test_parse_note_sections_empty_highlights_sets_has_notes_false(self):
+        body = """
+> [!ABSTRACT]
+> Pure abstract paper.
+
+## 🔬 Methods
+*No methodology highlights recorded.*
+
+## 💡 Key Findings
+*No key finding highlights recorded.*
+
+## 📝 My Personal Reading Notes
+<!-- placeholder comment -->
+"""
+        card = CitationService._build_paper_card(
+            {"key": "K1", "citekey": "noNotes2024", "title": "Paper", "year": 2024},
+            body,
+        )
+        self.assertFalse(card["has_notes"])
+        self.assertNotIn("[USER NOTES & HIGHLIGHTS", card["card_text"])
+        self.assertIn("Abstract:\nPure abstract paper.", card["card_text"])
+
+    def test_build_paper_card_prioritizes_notes_and_uses_llm_summary_over_abstract(
+        self,
+    ):
+        body = """
+> [!ABSTRACT]
+> Generic abstract text that should be skipped when LLM summary exists.
+
+## 💡 Key Findings
+- 🟡 *"Farmers saved 3 hours/week."* ([p. 4](zotero://open-pdf/library/items/P1?page=4&annotation=A1))
+
+## 🤖 LLM Analysis (Source: full-text)
+- **Key Findings:**
+  - Time savings averaged 3 hours/week.
+
+## 📝 My Personal Reading Notes
+Great empirical paper for Section 2.
+"""
+        card = CitationService._build_paper_card(
+            {"key": "K2", "citekey": "noted2024", "title": "Noted Paper", "year": 2024},
+            body,
+        )
+        self.assertTrue(card["has_notes"])
+        self.assertIn("[USER NOTES & HIGHLIGHTS — PRIORITIZE]", card["card_text"])
+        self.assertIn(
+            "Personal Notes:\nGreat empirical paper for Section 2.", card["card_text"]
+        )
+        self.assertIn("Highlights:\n## 💡 Key Findings", card["card_text"])
+        self.assertIn("LLM Summary:\n- **Key Findings:**", card["card_text"])
+        self.assertNotIn("Generic abstract text", card["card_text"])
+
+    def test_pack_batches_respects_char_budget_and_max_papers(self):
+        small_cards = [{"citekey": f"p{i}", "card_text": "x" * 100} for i in range(5)]
+        batches_by_count = CitationService._pack_batches(
+            small_cards, max_chars=50_000, max_papers=2
+        )
+        self.assertEqual([len(b) for b in batches_by_count], [2, 2, 1])
+
+        heavy_cards = [
+            {"citekey": "heavy1", "card_text": "a" * 400},
+            {"citekey": "heavy2", "card_text": "b" * 400},
+            {"citekey": "light1", "card_text": "c" * 100},
+        ]
+        batches_by_chars = CitationService._pack_batches(
+            heavy_cards, max_chars=550, max_papers=10
+        )
+        self.assertEqual(
+            [[c["citekey"] for c in b] for b in batches_by_chars],
+            [
+                ["heavy1"],
+                ["heavy2", "light1"],
+            ],
+        )
+
+    def test_screen_citations_filters_dedupes_parses_scores_and_sorts(self):
+        # Write 3 Obsidian notes; leave P4 unnoted in SQLite (must be skipped)
+        self.obs.create_or_update_literature_note(
+            {
+                "key": "P1",
+                "citekey": "unnotedMatch2023",
+                "title": "Paper 1",
+                "year": 2023,
+            },
+            llm_insights={
+                "method_of_study": "SLR",
+                "key_findings": ["High barrier"],
+                "limitations": [],
+            },
+        )
+        self.obs.create_or_update_literature_note(
+            {
+                "key": "P2",
+                "citekey": "notedMatch2024",
+                "title": "Paper 2",
+                "year": 2024,
+            },
+            annotations=[
+                {
+                    "key": "A1",
+                    "category": "finding",
+                    "page": 5,
+                    "text": "Digital literacy limits adoption.",
+                    "deep_link": "zotero://open-pdf/library/items/PDF2?page=5&annotation=A1",
+                }
+            ],
+            llm_insights={
+                "method_of_study": "Survey",
+                "key_findings": ["Literacy gap"],
+                "limitations": [],
+            },
+        )
+        self.obs.create_or_update_literature_note(
+            {
+                "key": "P3",
+                "citekey": "strongMatch2022",
+                "title": "Paper 3",
+                "year": 2022,
+            },
+            llm_insights={
+                "method_of_study": "Case study",
+                "key_findings": ["Cost barrier"],
+                "limitations": [],
+            },
+        )
+
+        self.idx.upsert_papers(
+            [
+                {
+                    "key": "P1",
+                    "citekey": "unnotedMatch2023",
+                    "title": "Paper 1",
+                    "year": 2023,
+                    "has_obsidian_note": True,
+                    "priority_score": 90.0,
+                },
+                {
+                    "key": "P2",
+                    "citekey": "notedMatch2024",
+                    "title": "Paper 2",
+                    "year": 2024,
+                    "has_obsidian_note": True,
+                    "priority_score": 50.0,
+                },
+                {
+                    "key": "P3",
+                    "citekey": "strongMatch2022",
+                    "title": "Paper 3",
+                    "year": 2022,
+                    "has_obsidian_note": True,
+                    "priority_score": 60.0,
+                },
+                {
+                    "key": "P4",
+                    "citekey": "unsyncedPaper2025",
+                    "title": "Unsynced Paper",
+                    "year": 2025,
+                    "has_obsidian_note": False,
+                    "priority_score": 99.0,
+                },
+            ]
+        )
+
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(b) for b in items
+        ]
+        mock_llm.chat_json.return_value = {
+            "matches": [
+                {
+                    "citekey": "@strongMatch2022",
+                    "score": "5/5",
+                    "rationale": "Direct match.",
+                },
+                {
+                    "citekey": "notedMatch2024",
+                    "score": 4,
+                    "rationale": "User highlighted literacy.",
+                },
+                {
+                    "citekey": "unnotedMatch2023",
+                    "score": "4/5",
+                    "rationale": "General review.",
+                },
+                {
+                    "citekey": "hallucinatedKey2099",
+                    "score": 5,
+                    "rationale": "Fake citekey.",
+                },
+                {
+                    "citekey": "unsyncedPaper2025",
+                    "score": 5,
+                    "rationale": "Should not be present.",
+                },
+            ]
+        }
+
+        service = CitationService(
+            index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
+        )
+        result = service.screen_citations(
+            "Smallholder farmers face digital literacy barriers.",
+            max_candidates=2,
+            max_workers=10,
+        )
+
+        self.assertEqual(result["papers_screened"], 3)
+        self.assertEqual(result["batches_run"], 1)
+        # Rank order: strongMatch2022 (score 5), then notedMatch2024 (score 4, has_notes=True beats unnotedMatch2023)
+        self.assertEqual(
+            [c["citekey"] for c in result["candidates"]],
+            ["strongMatch2022", "notedMatch2024"],
+        )
+        self.assertEqual(result["candidates"][0]["score"], 5)
+        self.assertTrue(result["candidates"][1]["has_notes"])
+
+    def test_screen_citations_rejects_empty_claim(self):
+        mock_llm = MagicMock()
+        service = CitationService(
+            index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
+        )
+        with self.assertRaises(ValueError):
+            service.screen_citations("   ")
+
+    def test_default_model_and_wave_pacing(self):
+        with patch("app.services.llm_service.settings") as mock_settings:
+            mock_settings.genai_api_key = "test-key"
+            default_svc = CitationService(
+                index_service=self.idx, obsidian_service=self.obs
+            )
+            self.assertEqual(default_svc.llm.model, "gemma4:26b-a4b")
+
+        papers = []
+        for i in range(5):
+            ck = f"wavePaper{i}"
+            self.obs.create_or_update_literature_note(
+                {"key": f"W{i}", "citekey": ck, "title": f"Wave {i}", "year": 2024},
+                llm_insights={
+                    "method_of_study": "Survey",
+                    "key_findings": ["Finding"],
+                    "limitations": [],
+                },
+            )
+            papers.append(
+                {
+                    "key": f"W{i}",
+                    "citekey": ck,
+                    "title": f"Wave {i}",
+                    "year": 2024,
+                    "has_obsidian_note": True,
+                    "priority_score": 50.0,
+                }
+            )
+        self.idx.upsert_papers(papers)
+
+        wave_sizes: list[int] = []
+        mock_llm = MagicMock()
+
+        def fake_parallel(items, fn, max_workers=10):
+            wave_sizes.append(len(items))
+            return [fn(b) for b in items]
+
+        mock_llm.run_parallel.side_effect = fake_parallel
+        mock_llm.chat_json.return_value = {"matches": []}
+
+        service = CitationService(
+            index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
+        )
+        with patch("app.services.citation_service.time.sleep") as mock_sleep:
+            res = service.screen_citations(
+                "Agricultural adoption",
+                batch_max_papers=1,
+                wave_size=2,
+                wave_window_seconds=60.0,
+            )
+
+        self.assertEqual(res["batches_run"], 5)
+        self.assertEqual(wave_sizes, [2, 2, 1])
+        self.assertEqual(mock_sleep.call_count, 2)
+        for call in mock_sleep.call_args_list:
+            self.assertEqual(call.args[0], 60.0)
+
+    def test_chat_json_retries_on_http_400_rate_limit(self):
+        llm = LLMService(api_key="test-key")
+        req = httpx2.Request("POST", f"{llm.BASE_URL}/chat/completions")
+        rate_resp = httpx2.Response(
+            400,
+            request=req,
+            text='{"detail":"Rate limit exceeded. Please try again later."}',
+        )
+        ok_resp = httpx2.Response(
+            200,
+            request=req,
+            json={"choices": [{"message": {"content": '{"matches": []}'}}]},
+        )
+
+        with (
+            patch.object(
+                llm.client, "post", side_effect=[rate_resp, ok_resp]
+            ) as mock_post,
+            patch("app.services.llm_service.time.sleep") as mock_sleep,
+        ):
+            parsed = llm.chat_json("hello")
+
+        self.assertEqual(parsed, {"matches": []})
+        self.assertEqual(mock_post.call_count, 2)
+        mock_sleep.assert_called_once_with(20.0)
