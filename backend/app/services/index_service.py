@@ -264,6 +264,14 @@ class IndexService:
             ).fetchone()
         return self._row_to_summary(row) if row else None
 
+    def get_paper_by_key(self, key: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM papers WHERE key = ? LIMIT 1",
+                (key,),
+            ).fetchone()
+        return self._row_to_summary(row) if row else None
+
     @staticmethod
     def _row_to_lookup_match(row: sqlite3.Row) -> dict[str, Any]:
         return {

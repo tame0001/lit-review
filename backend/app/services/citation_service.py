@@ -13,6 +13,7 @@ from typing import Any
 from .index_service import IndexService
 from .llm_service import LLMService
 from .obsidian_service import ObsidianService
+from .zotero_service import ZoteroService
 
 
 class CitationService:
@@ -23,6 +24,11 @@ class CitationService:
     DEFAULT_MAX_WORKERS = 10
     DEFAULT_WAVE_SIZE = 18
     DEFAULT_WAVE_WINDOW_SECONDS = 60.0
+    DEFAULT_VERIFY_FULL_TEXT_MAX_CHARS = 75_000
+
+    _VALID_STANCES = ("supporting", "contrasting", "context", "weak")
+    _STANCE_RANK = {"supporting": 4, "contrasting": 3, "context": 2, "weak": 1}
+    _VALID_QUOTE_SOURCES = ("my-notes", "full-text", "abstract")
 
     _HIGHLIGHT_HEADINGS = (
         "## 🔬 Methods",
@@ -38,10 +44,18 @@ class CitationService:
         index_service: IndexService | None = None,
         obsidian_service: ObsidianService | None = None,
         llm_service: LLMService | None = None,
+        zotero_service: ZoteroService | None = None,
     ):
         self.idx = index_service or IndexService()
         self.obs = obsidian_service or ObsidianService()
         self.llm = llm_service or LLMService(model=self.DEFAULT_MODEL)
+        self._zot: ZoteroService | None = zotero_service
+
+    def _get_zotero(self) -> ZoteroService:
+        """Lazily initialize ZoteroService only when Stage 2 needs PDF full-text."""
+        if self._zot is None:
+            self._zot = ZoteroService()
+        return self._zot
 
     @staticmethod
     def _parse_note_sections(content: str) -> dict[str, str]:
@@ -346,4 +360,267 @@ Paper Cards:
             "papers_screened": len(cards),
             "batches_run": len(batches),
             "candidates": ranked[:max_candidates],
+        }
+
+    def _resolve_paper(self, identifier: str) -> dict[str, Any] | None:
+        """Resolve a Zotero item key or @citekey against the SQLite paper index."""
+        clean = identifier.strip().lstrip("@")
+        if not clean:
+            return None
+        return self.idx.get_paper_by_key(clean) or self.idx.get_paper_by_citekey(clean)
+
+    @staticmethod
+    def _normalize_page_label(raw: Any) -> str | None:
+        """Normalize page references into plain labels like 'p. 14' without links."""
+        if raw is None or isinstance(raw, bool):
+            return None
+        text = str(raw).strip()
+        text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text).strip()
+        if not text or text.lower() in ("unknown", "n/a", "none", "null", "-"):
+            return None
+        if text.isdigit():
+            return f"p. {text}"
+        page_match = re.match(r"^page\s+(\d.*)$", text, re.IGNORECASE)
+        if page_match:
+            return f"p. {page_match.group(1).strip()}"
+        return text
+
+    def _verify_single_paper(self, claim: str, paper: dict[str, Any]) -> dict[str, Any]:
+        """Stage 2 verification of one paper using notes/highlights and PDF full-text."""
+        citekey = str(paper.get("citekey") or "")
+        title = str(paper.get("title") or "Untitled")
+        authors = paper.get("authors", [])
+        year = paper.get("year")
+        year_label = str(year) if year else "n.d."
+
+        note: dict[str, Any] | None = None
+        if citekey:
+            try:
+                note = self.obs.get_literature_note(citekey)
+            except ValueError:
+                note = None
+
+        sections = (
+            self._parse_note_sections(str(note.get("content") or ""))
+            if note
+            else {
+                "abstract": "",
+                "personal_notes": "",
+                "highlights": "",
+                "llm_analysis": "",
+            }
+        )
+        has_notes = bool(sections["personal_notes"] or sections["highlights"])
+
+        full_text: str | None = None
+        paper_key = str(paper.get("key") or "")
+        if paper_key:
+            try:
+                full_text = self._get_zotero().get_pdf_full_text(
+                    paper_key, max_chars=150_000
+                )
+            except Exception:
+                full_text = None
+
+        has_full_text = bool(full_text and len(full_text.strip()) >= 500)
+        if has_full_text:
+            evidence_source = "full-text"
+        elif has_notes:
+            evidence_source = "my-notes"
+        elif sections["llm_analysis"] or sections["abstract"]:
+            evidence_source = "abstract"
+        else:
+            evidence_source = "neither"
+
+        if evidence_source == "neither":
+            return {
+                "key": paper_key,
+                "citekey": citekey,
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "has_notes": has_notes,
+                "evidence_source": "neither",
+                "stance": "weak",
+                "score": 0,
+                "context_summary": "No PDF full-text, notes, or abstract available for verification.",
+                "quotes": [],
+            }
+
+        evidence_parts: list[str] = [f"Paper: [@{citekey}] {title} ({year_label})"]
+        if has_notes:
+            evidence_parts.append("[USER NOTES & HIGHLIGHTS — PRIORITIZE]")
+            if sections["personal_notes"]:
+                evidence_parts.append(f"Personal Notes:\n{sections['personal_notes']}")
+            if sections["highlights"]:
+                evidence_parts.append(f"Highlights:\n{sections['highlights']}")
+
+        if has_full_text and full_text is not None:
+            prepared = LLMService._prepare_paper_text(
+                full_text, max_chars=self.DEFAULT_VERIFY_FULL_TEXT_MAX_CHARS
+            )
+            evidence_parts.append(f"[FULL-TEXT PDF PAGES]\n{prepared}")
+        else:
+            if sections["llm_analysis"]:
+                evidence_parts.append(f"[LLM SUMMARY]\n{sections['llm_analysis']}")
+            if sections["abstract"]:
+                evidence_parts.append(f"[ABSTRACT]\n{sections['abstract']}")
+
+        evidence_blob = "\n\n".join(evidence_parts)
+        prompt = f"""You are verifying whether this academic paper should be cited for the target manuscript claim, and extracting exact verbatim quotes with page numbers so the author can read and confirm.
+
+Target Claim / Context:
+{claim}
+
+Evidence from Paper:
+{evidence_blob}
+
+Instructions:
+- Classify the paper's stance toward the claim as one of: "supporting", "contrasting", "context", or "weak".
+- Rate relevance from 1 to 5 (5 = direct primary citation).
+- Prioritize quotes from [USER NOTES & HIGHLIGHTS] when directly relevant ("source": "my-notes", using its "(p. N)" label).
+- Otherwise extract exact verbatim sentences (1-3 sentences each) from [FULL-TEXT PDF PAGES], using the nearest preceding "[Page N]" header as "p. N" ("source": "full-text"). If only summary/abstract is provided, set "page": null and "source": "abstract".
+- Return 1-3 of the strongest verbatim quotes (or [] if stance is "weak").
+- NEVER fabricate quotes and NEVER include URLs or zotero:// links.
+- Return ONLY a valid JSON object with these exact keys:
+{{
+  "stance": "supporting | contrasting | context | weak",
+  "relevance_score": 1,
+  "context_summary": "1-3 concise sentences explaining how this paper fits the claim and key study context (sample, region, caveats).",
+  "quotes": [
+    {{
+      "quote": "Exact verbatim quote from the provided text.",
+      "page": "p. N",
+      "source": "my-notes | full-text | abstract"
+    }}
+  ]
+}}
+"""
+
+        result = self.llm.chat_json(prompt, temperature=0.1)
+        raw_stance = str(result.get("stance") or "weak").strip().lower()
+        stance = raw_stance if raw_stance in self._VALID_STANCES else "weak"
+        score = self._parse_score(result.get("relevance_score"))
+        context_summary = str(result.get("context_summary") or "").strip()
+
+        raw_quotes = result.get("quotes", [])
+        cleaned_quotes: list[dict[str, Any]] = []
+        default_source = (
+            evidence_source
+            if evidence_source in self._VALID_QUOTE_SOURCES
+            else "abstract"
+        )
+        if isinstance(raw_quotes, list):
+            for entry in raw_quotes:
+                if not isinstance(entry, dict):
+                    continue
+                quote_text = str(entry.get("quote") or "").strip()
+                quote_text = re.sub(
+                    r"\(\[([^\]]+)\]\(zotero://[^)]+\)\)", r"(\1)", quote_text
+                )
+                quote_text = re.sub(r"zotero://\S+", "", quote_text).strip()
+                if not quote_text:
+                    continue
+
+                page_label = self._normalize_page_label(entry.get("page"))
+                raw_src = str(entry.get("source") or default_source).strip().lower()
+                source = (
+                    raw_src if raw_src in self._VALID_QUOTE_SOURCES else default_source
+                )
+
+                cleaned_quotes.append(
+                    {
+                        "quote": quote_text,
+                        "page": page_label,
+                        "source": source,
+                    }
+                )
+                if len(cleaned_quotes) >= 4:
+                    break
+
+        return {
+            "key": paper_key,
+            "citekey": citekey,
+            "title": title,
+            "authors": authors,
+            "year": year,
+            "has_notes": has_notes,
+            "evidence_source": evidence_source,
+            "stance": stance,
+            "score": score,
+            "context_summary": context_summary,
+            "quotes": cleaned_quotes,
+        }
+
+    def verify_citations(
+        self,
+        claim: str,
+        paper_keys: list[str],
+        max_workers: int = DEFAULT_MAX_WORKERS,
+        wave_size: int = DEFAULT_WAVE_SIZE,
+        wave_window_seconds: float = DEFAULT_WAVE_WINDOW_SECONDS,
+    ) -> dict[str, Any]:
+        """
+        Stage 2: Deeply verify selected papers against `claim` using notes/highlights
+        and Zotero PDF full-text, returning stance, context, and verbatim quotes with pages.
+        """
+        clean_claim = claim.strip()
+        if not clean_claim:
+            raise ValueError("Claim cannot be empty.")
+
+        cleaned_ids = [str(k).strip() for k in paper_keys if str(k).strip()]
+        if not cleaned_ids:
+            raise ValueError("At least one paper key or citekey is required.")
+
+        resolved_papers: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        not_found: list[str] = []
+
+        for identifier in cleaned_ids:
+            paper = self._resolve_paper(identifier)
+            if not paper:
+                not_found.append(identifier)
+                continue
+            key = str(paper["key"])
+            if key not in seen_keys:
+                seen_keys.add(key)
+                resolved_papers.append(paper)
+
+        if not resolved_papers:
+            return {
+                "claim": clean_claim,
+                "papers_verified": 0,
+                "not_found": not_found,
+                "results": [],
+            }
+
+        workers = max(1, min(max_workers, self.DEFAULT_MAX_WORKERS))
+        step = max(1, wave_size)
+        verified_results: list[dict[str, Any]] = []
+        for start in range(0, len(resolved_papers), step):
+            wave = resolved_papers[start : start + step]
+            wave_results = self.llm.run_parallel(
+                wave,
+                lambda paper: self._verify_single_paper(clean_claim, paper),
+                max_workers=workers,
+            )
+            verified_results.extend(wave_results)
+            has_more_waves = (start + step) < len(resolved_papers)
+            if has_more_waves and wave_window_seconds > 0:
+                time.sleep(wave_window_seconds)
+
+        ranked = sorted(
+            verified_results,
+            key=lambda r: (
+                -self._STANCE_RANK.get(r["stance"], 0),
+                -r["score"],
+                -int(r["has_notes"]),
+            ),
+        )
+
+        return {
+            "claim": clean_claim,
+            "papers_verified": len(ranked),
+            "not_found": not_found,
+            "results": ranked,
         }

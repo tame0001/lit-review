@@ -362,3 +362,241 @@ Great empirical paper for Section 2.
         self.assertEqual(parsed, {"matches": []})
         self.assertEqual(mock_post.call_count, 2)
         mock_sleep.assert_called_once_with(20.0)
+
+
+class TestCitationServiceStage2(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.obs = ObsidianService(self.root / "vault")
+        self.idx = IndexService(self.root / "index.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_normalize_page_label(self):
+        norm = CitationService._normalize_page_label
+        self.assertEqual(norm(14), "p. 14")
+        self.assertEqual(norm("14"), "p. 14")
+        self.assertEqual(norm("Page 7"), "p. 7")
+        self.assertEqual(norm("p. 12"), "p. 12")
+        self.assertEqual(norm("pp. 12-13"), "pp. 12-13")
+        self.assertEqual(
+            norm("[p. 3](zotero://open-pdf/library/items/X?page=3)"), "p. 3"
+        )
+        self.assertIsNone(norm("unknown"))
+        self.assertIsNone(norm(""))
+        self.assertIsNone(norm(None))
+
+    def test_verify_citations_prioritizes_notes_uses_full_text_and_strips_zotero_urls(
+        self,
+    ):
+        self.obs.create_or_update_literature_note(
+            {
+                "key": "K1",
+                "citekey": "gumbi2023",
+                "title": "Gumbi Review",
+                "year": 2023,
+            },
+            annotations=[
+                {
+                    "key": "A1",
+                    "category": "finding",
+                    "page": 8,
+                    "text": "Over 90% of challenges concerned digital literacy.",
+                    "deep_link": "zotero://open-pdf/library/items/PDF1?page=8&annotation=A1",
+                }
+            ],
+            llm_insights={
+                "method_of_study": "SLR",
+                "key_findings": ["Literacy gap"],
+                "limitations": [],
+            },
+        )
+        self.obs.create_or_update_literature_note(
+            {
+                "key": "K2",
+                "citekey": "dibbern2024",
+                "title": "Dibbern Survey",
+                "year": 2024,
+            },
+            llm_insights={
+                "method_of_study": "Survey",
+                "key_findings": ["Cost barrier"],
+                "limitations": [],
+            },
+        )
+        self.idx.upsert_papers(
+            [
+                {
+                    "key": "K1",
+                    "citekey": "gumbi2023",
+                    "title": "Gumbi Review",
+                    "authors": ["Gumbi"],
+                    "year": 2023,
+                    "has_obsidian_note": True,
+                },
+                {
+                    "key": "K2",
+                    "citekey": "dibbern2024",
+                    "title": "Dibbern Survey",
+                    "authors": ["Dibbern"],
+                    "year": 2024,
+                    "has_obsidian_note": True,
+                },
+            ]
+        )
+
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.side_effect = lambda key, max_chars=150_000: (
+            "[Page 1]\nIntroduction text.\n\n[Page 8]\n"
+            + ("Detailed digital literacy barriers analysis. " * 20)
+            if key == "K1"
+            else "[Page 4]\n"
+            + ("Infrastructure and credit costs slow farm adoption. " * 20)
+        )
+
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(p) for p in items
+        ]
+        mock_llm.chat_json.side_effect = [
+            {
+                "stance": "context",
+                "relevance_score": 4,
+                "context_summary": "Provides broader background.",
+                "quotes": [
+                    {
+                        "quote": "Over 90% of challenges concerned digital literacy.",
+                        "page": "[p. 8](zotero://open-pdf/library/items/PDF1?page=8)",
+                        "source": "my-notes",
+                    }
+                ],
+            },
+            {
+                "stance": "supporting",
+                "relevance_score": 5,
+                "context_summary": "Directly tests cost and infrastructure barriers.",
+                "quotes": [
+                    {
+                        "quote": "Infrastructure and credit costs slow farm adoption. zotero://open-pdf/X",
+                        "page": 4,
+                        "source": "full-text",
+                    }
+                ],
+            },
+        ]
+
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
+        )
+        res = svc.verify_citations(
+            "Smallholders face digital literacy and cost barriers.",
+            ["@gumbi2023", "K2"],
+        )
+
+        self.assertEqual(res["papers_verified"], 2)
+        self.assertEqual(res["not_found"], [])
+        # Ranked: supporting (dibbern2024) before context (gumbi2023)
+        self.assertEqual(
+            [r["citekey"] for r in res["results"]], ["dibbern2024", "gumbi2023"]
+        )
+
+        dibbern = res["results"][0]
+        self.assertEqual(dibbern["quotes"][0]["page"], "p. 4")
+        self.assertNotIn("zotero://", dibbern["quotes"][0]["quote"])
+
+        gumbi = res["results"][1]
+        self.assertEqual(gumbi["quotes"][0]["page"], "p. 8")
+        self.assertEqual(gumbi["quotes"][0]["source"], "my-notes")
+        self.assertNotIn("zotero://", str(gumbi["quotes"]))
+
+    def test_verify_citations_resolves_dedupes_not_found_and_neither_fallback(self):
+        self.obs.create_or_update_literature_note(
+            {
+                "key": "K1",
+                "citekey": "hasAbs2024",
+                "title": "Abstract Only",
+                "year": 2024,
+            },
+            llm_insights={
+                "method_of_study": "Review",
+                "key_findings": ["Cost matters"],
+                "limitations": [],
+            },
+        )
+        self.idx.upsert_papers(
+            [
+                {
+                    "key": "K1",
+                    "citekey": "hasAbs2024",
+                    "title": "Abstract Only",
+                    "year": 2024,
+                    "has_obsidian_note": True,
+                },
+                {
+                    "key": "K2",
+                    "citekey": "emptyPaper2024",
+                    "title": "Empty Paper",
+                    "year": 2024,
+                    "has_obsidian_note": False,
+                },
+            ]
+        )
+
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.return_value = None
+
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(p) for p in items
+        ]
+        mock_llm.chat_json.return_value = {
+            "stance": "context",
+            "relevance_score": "3/5",
+            "context_summary": "Summary only.",
+            "quotes": [
+                {"quote": "Cost matters.", "page": "unknown", "source": "abstract"}
+            ],
+        }
+
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
+        )
+        res = svc.verify_citations(
+            "Cost barrier",
+            ["K1", "@hasAbs2024", "K2", "missingKey"],
+        )
+
+        self.assertEqual(res["papers_verified"], 2)
+        self.assertEqual(res["not_found"], ["missingKey"])
+        # Only K1 hits LLM; K2 has evidence_source == 'neither' and skips LLM
+        self.assertEqual(mock_llm.chat_json.call_count, 1)
+
+        abs_res, empty_res = res["results"]
+        self.assertEqual(abs_res["citekey"], "hasAbs2024")
+        self.assertEqual(abs_res["evidence_source"], "abstract")
+        self.assertIsNone(abs_res["quotes"][0]["page"])
+
+        self.assertEqual(empty_res["citekey"], "emptyPaper2024")
+        self.assertEqual(empty_res["evidence_source"], "neither")
+        self.assertEqual(empty_res["stance"], "weak")
+        self.assertEqual(empty_res["quotes"], [])
+
+    def test_verify_citations_validates_inputs(self):
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=MagicMock(),
+            zotero_service=MagicMock(),
+        )
+        with self.assertRaises(ValueError):
+            svc.verify_citations("   ", ["K1"])
+        with self.assertRaises(ValueError):
+            svc.verify_citations("Valid claim", ["", "  "])

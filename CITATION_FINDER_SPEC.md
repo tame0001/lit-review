@@ -60,10 +60,10 @@ We will build and review **one batch at a time**, running `ruff`, `pyright`, `li
     - `screen_citations(claim, max_candidates=20)` (`gemma4:26b-a4b`, `100K` batch budget, `max_workers=10`, `18`-request wave cooldown)
   - Add unit tests for card priority, dynamic batch packing, wave pacing, and rate-limit retry; verify with a live CLI test on a sample claim.
 
-- [ ] **Batch 2 — Stage 2 Backend Service (Full-Text Quote & Page Verifier)**
-  - Add `verify_citations(claim, paper_keys)` to `citation_service.py` (`max_workers=10`).
-  - Extract verbatim quotes + plain page numbers (`p. X`) + context summary (prioritizing user notes/highlights + PDF `[Page N]` text).
-  - Add unit tests + verify on 2–3 real papers from your library.
+- [x] **Batch 2 — Stage 2 Backend Service (Full-Text Quote & Page Verifier)**
+  - Add `verify_citations(claim, paper_keys)` to `citation_service.py` (`gemma4:26b-a4b`, `max_workers=10`, 18-request wave cooldown).
+  - Extract verbatim quotes + plain page numbers (`p. X`) + context summary (prioritizing user notes/highlights + PDF `[Page N]` text, with notes/abstract fallback).
+  - Add unit tests + verify on 3 real papers from your library.
 
 - [ ] **Batch 3 — FastAPI Endpoints & Pydantic Schemas**
   - Add request/response models in `backend/app/models/schemas.py`.
