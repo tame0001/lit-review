@@ -9,9 +9,10 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 - **Priority Ranking & AI Triage:** Scores and summarizes papers against your active research focuses alongside Scite.ai citation signals and recency.
 - **Web Cockpit:** Filterable Reading Queue (by collection, tag, and read status), Paper Detail view with on-demand sync/analysis, and Research Focus management.
 - **Chrome Extension:** Flags academic pages as you browse (`Read`, `Unread`, `New`, or `Backend Offline`), with popup lookup and right-click checking on any page or PDF.
+- **Citation Finder:** Two-stage manuscript helper (`/citations`) to screen indexed papers for a draft claim, review/select candidates, and verify verbatim quotes with page numbers.
 
 ### Planned
-- **Citation Finder ([CITATION_FINDER_SPEC.md](CITATION_FINDER_SPEC.md)):** Two-stage manuscript helper to shortlist relevant papers for a draft claim and verify verbatim quotes with page numbers.
+- **Citation Finder Live Progress:** Stream real-time batch and paper completion updates to the frontend during screening and verification.
 - **Concept Hubs & Research Gaps:** Browse `02-Concepts/` topic backlinks and `03-Research-Gaps/` contrasting-evidence summaries directly in the web UI.
 
 ## System Architecture
@@ -59,7 +60,6 @@ flowchart LR
 - **[AGENTS.md](AGENTS.md)** — Root instructions and invariants for coding agents.
 - **[frontend/AGENTS.md](frontend/AGENTS.md)** — Angular-specific coding rules for agents.
 - **[CODE_AUDIT.md](CODE_AUDIT.md)** — Active 4-phase code audit and refactoring roadmap.
-- **[CITATION_FINDER_SPEC.md](CITATION_FINDER_SPEC.md)** — Planned two-stage Citation Finder spec and roadmap.
 - **[CHANGELOG.md](CHANGELOG.md)** — Release history across backend, frontend, and Chrome extension.
 - **[extension/README.md](extension/README.md)** — Local Chrome extension features, architecture, and unpacked install guide.
 - **[deploy/README.md](deploy/README.md)** — Background local release setup (`systemd --user` + Caddy `*.localhost`).

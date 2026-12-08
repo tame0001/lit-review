@@ -88,3 +88,49 @@ export interface AnalyzePaperResult {
   llm_source: string;
   path: string | null;
 }
+
+export interface CitationCandidate {
+  key: string;
+  citekey: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  priority_score: number;
+  has_notes: boolean;
+  score: number;
+  rationale: string;
+}
+
+export interface CitationScreenResponse {
+  claim: string;
+  papers_screened: number;
+  batches_run: number;
+  candidates: CitationCandidate[];
+}
+
+export interface CitationQuote {
+  quote: string;
+  page: string | null;
+  source: 'my-notes' | 'full-text' | 'abstract';
+}
+
+export interface CitationVerifiedPaper {
+  key: string;
+  citekey: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  has_notes: boolean;
+  evidence_source: 'full-text' | 'my-notes' | 'abstract' | 'neither';
+  stance: 'supporting' | 'contrasting' | 'context' | 'weak';
+  score: number;
+  context_summary: string;
+  quotes: CitationQuote[];
+}
+
+export interface CitationVerifyResponse {
+  claim: string;
+  papers_verified: number;
+  not_found: string[];
+  results: CitationVerifiedPaper[];
+}

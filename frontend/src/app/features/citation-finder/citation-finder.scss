@@ -1,0 +1,295 @@
+.citation-page {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+
+.page-subtitle,
+.meta-line,
+.progress-hint {
+  margin: 0.25rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.section-heading {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.claim-form,
+.verified-grid {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.claim-field,
+.add-paper-field {
+  width: 100%;
+}
+
+.claim-controls,
+.section-header-row,
+.verified-top,
+.results-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.section-header-row {
+  align-items: flex-start;
+  margin-bottom: 0.75rem;
+}
+
+.verified-top {
+  align-items: flex-start;
+}
+
+.max-field {
+  width: 160px;
+}
+
+.progress-box,
+.context-summary,
+.quotes-list {
+  margin-top: 0.85rem;
+}
+
+.alert-box {
+  margin-top: 0.85rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+}
+
+.error-box,
+.stance-contrasting {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.selection-actions,
+.paper-submeta,
+.badge-row,
+.quote-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.add-paper-row {
+  margin-bottom: 0.75rem;
+}
+
+.option-title {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.option-meta {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.candidate-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.candidate-table th,
+.candidate-table td {
+  padding: 0.65rem 0.6rem;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+  vertical-align: top;
+}
+
+.candidate-table th {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.col-check {
+  width: 48px;
+}
+
+.col-score {
+  width: 84px;
+  white-space: nowrap;
+}
+
+.paper-cell,
+.verified-heading,
+.results-section,
+.quotes-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.verified-heading {
+  flex: 1 1 360px;
+}
+
+.paper-link {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.paper-link:hover {
+  text-decoration: underline;
+  color: var(--accent);
+}
+
+.paper-submeta {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.citekey-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+}
+
+.rationale-cell,
+.context-summary {
+  color: var(--text-secondary);
+}
+
+.rationale-cell {
+  min-width: 240px;
+}
+
+.verify-footer {
+  margin-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.warn-text {
+  color: var(--warning);
+  font-size: 0.86rem;
+  margin: 0;
+}
+
+.verified-title {
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.stance-supporting,
+.notes-badge {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.stance-context {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.stance-weak {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.score-badge,
+.source-badge,
+.manual-badge {
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+}
+
+.copy-action {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
+}
+
+.copy-feedback {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--success);
+  background: var(--success-soft);
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+  min-height: 1.4em;
+}
+
+.copy-feedback.is-visible {
+  opacity: 1;
+}
+
+.quote-item {
+  margin: 0;
+  padding: 0.65rem 0.9rem;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-page);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.quote-text {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.quote-meta {
+  margin-top: 0.45rem;
+}
+
+.page-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-sm);
+}
+
+.empty-note {
+  margin: 0.5rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}

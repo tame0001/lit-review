@@ -1,0 +1,326 @@
+<div class="citation-page">
+  <header class="page-header">
+    <h1 class="page-title">Citation Finder</h1>
+    <p class="page-subtitle">
+      Screen your indexed library for candidate references, select papers to inspect, and verify
+      verbatim quotes with page numbers.
+    </p>
+  </header>
+
+  <mat-card appearance="outlined">
+    <mat-card-content>
+      <h2 class="section-heading">1. Manuscript Claim</h2>
+      <div class="claim-form">
+        <mat-form-field appearance="outline" class="claim-field">
+          <mat-label>Claim, sentence, or paragraph</mat-label>
+          <textarea
+            matInput
+            rows="4"
+            placeholder="e.g., Autonomous driving perception models struggle under heavy precipitation when relying solely on RGB cameras."
+            [ngModel]="claim()"
+            (ngModelChange)="claim.set($event)"
+            [disabled]="isScreening()"
+          ></textarea>
+        </mat-form-field>
+
+        <div class="claim-controls">
+          <mat-form-field appearance="outline" class="max-field">
+            <mat-label>Max candidates</mat-label>
+            <input
+              matInput
+              type="number"
+              min="1"
+              max="100"
+              [ngModel]="maxCandidates()"
+              (ngModelChange)="onMaxCandidatesChange($event)"
+              [disabled]="isScreening()"
+            />
+          </mat-form-field>
+
+          <button
+            type="button"
+            matButton="filled"
+            [disabled]="!claim().trim() || isScreening()"
+            (click)="screenLibrary()"
+          >
+            <mat-icon aria-hidden="true">search</mat-icon>
+            {{ isScreening() ? 'Screening Library…' : 'Screen Library' }}
+          </button>
+        </div>
+      </div>
+
+      @if (isScreening()) {
+        <div class="progress-box">
+          <mat-progress-bar mode="indeterminate" aria-label="Screening library candidates" />
+          <p class="progress-hint">
+            Screening indexed papers against your claim. Large libraries run in batches and may take
+            1–2 minutes.
+          </p>
+        </div>
+      }
+
+      @if (screenError(); as err) {
+        <div class="alert-box error-box" role="alert">{{ err }}</div>
+      }
+    </mat-card-content>
+  </mat-card>
+
+  @if (screenResult() || candidates().length > 0) {
+    <mat-card appearance="outlined">
+      <mat-card-content>
+        <div class="section-header-row">
+          <div>
+            <h2 class="section-heading">2. Select Candidate Papers</h2>
+            @if (screenResult(); as screen) {
+              <p class="meta-line">
+                Screened {{ screen.papers_screened }} papers across
+                {{ screen.batches_run }} batch(es) · {{ selectedCount() }} of
+                {{ candidates().length }} selected
+              </p>
+            } @else {
+              <p class="meta-line">{{ selectedCount() }} of {{ candidates().length }} selected</p>
+            }
+          </div>
+
+          <div class="selection-actions">
+            <button
+              type="button"
+              matButton="outlined"
+              [disabled]="candidates().length === 0 || isVerifying()"
+              (click)="selectAllCandidates()"
+            >
+              Select All
+            </button>
+            <button
+              type="button"
+              matButton="text"
+              [disabled]="selectedCount() === 0 || isVerifying()"
+              (click)="clearSelection()"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+
+        <div class="add-paper-row">
+          <mat-form-field appearance="outline" class="add-paper-field">
+            <mat-label>+ Add Paper from Library</mat-label>
+            <input
+              matInput
+              type="text"
+              placeholder="Search by title, @citekey, author, or year"
+              [ngModel]="addPaperQuery()"
+              (ngModelChange)="addPaperQuery.set($event)"
+              [matAutocomplete]="addPaperAuto"
+              [disabled]="isVerifying()"
+            />
+            <mat-autocomplete
+              #addPaperAuto="matAutocomplete"
+              [displayWith]="displayPaperOption"
+              (optionSelected)="onAddPaperSelected($event)"
+            >
+              @for (paper of filteredLibraryPapers(); track paper.key) {
+                <mat-option [value]="paper">
+                  <span class="option-title">{{ paper.title }}</span>
+                  <span class="option-meta">
+                    &#64;{{ paper.citekey }} · {{ formatAuthors(paper.authors, paper.year) }}
+                  </span>
+                </mat-option>
+              }
+            </mat-autocomplete>
+          </mat-form-field>
+        </div>
+
+        @if (candidates().length === 0) {
+          <p class="empty-note">
+            No matching candidates were returned. Try broadening the claim or use "+ Add Paper from
+            Library" above.
+          </p>
+        } @else {
+          <div class="table-wrap">
+            <table class="candidate-table">
+              <thead>
+                <tr>
+                  <th class="col-check">Use</th>
+                  <th>Paper</th>
+                  <th class="col-score">Score</th>
+                  <th>Screening Rationale</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (candidate of candidates(); track candidate.key) {
+                  <tr>
+                    <td class="col-check">
+                      <mat-checkbox
+                        [checked]="isSelected(candidate.key)"
+                        [disabled]="isVerifying()"
+                        [attr.aria-label]="'Select ' + candidate.title"
+                        (change)="toggleCandidate(candidate.key, $event.checked)"
+                      />
+                    </td>
+                    <td>
+                      <div class="paper-cell">
+                        <a
+                          class="paper-link"
+                          [routerLink]="['/papers', candidate.citekey]"
+                          target="_blank"
+                          rel="noopener"
+                        >
+                          {{ candidate.title }}
+                        </a>
+                        <div class="paper-submeta">
+                          <span class="citekey-chip">&#64;{{ candidate.citekey }}</span>
+                          <span>{{ formatAuthors(candidate.authors, candidate.year) }}</span>
+                          @if (candidate.has_notes) {
+                            <span class="badge notes-badge">Has Notes</span>
+                          }
+                        </div>
+                      </div>
+                    </td>
+                    <td class="col-score">
+                      @if (candidate.score > 0) {
+                        <span class="badge score-badge">{{ candidate.score }}/5</span>
+                      } @else {
+                        <span class="badge manual-badge">Manual</span>
+                      }
+                    </td>
+                    <td class="rationale-cell">{{ candidate.rationale }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+
+        <div class="verify-footer">
+          @if (selectedCount() > 50) {
+            <span class="warn-text">Select at most 50 papers per verification run.</span>
+          }
+          <button
+            type="button"
+            matButton="filled"
+            [disabled]="
+              !claim().trim() || selectedCount() === 0 || selectedCount() > 50 || isVerifying()
+            "
+            (click)="verifySelected()"
+          >
+            <mat-icon aria-hidden="true">fact_check</mat-icon>
+            {{ isVerifying() ? 'Verifying Quotes…' : 'Verify Selected (' + selectedCount() + ')' }}
+          </button>
+        </div>
+
+        @if (isVerifying()) {
+          <div class="progress-box">
+            <mat-progress-bar
+              mode="indeterminate"
+              aria-label="Verifying quotes against full text and personal notes"
+            />
+            <p class="progress-hint">
+              Reading personal notes and full-text PDFs with page anchors for selected papers.
+            </p>
+          </div>
+        }
+
+        @if (verifyError(); as err) {
+          <div class="alert-box error-box" role="alert">{{ err }}</div>
+        }
+      </mat-card-content>
+    </mat-card>
+  }
+
+  @if (verifyResult(); as verified) {
+    <section class="results-section" aria-label="Verified Citation Evidence">
+      <div class="results-header">
+        <h2 class="section-heading">3. Verified Evidence ({{ verified.papers_verified }})</h2>
+        @if (verified.not_found.length > 0) {
+          <p class="warn-text">Not found in library: {{ verified.not_found.join(', ') }}</p>
+        }
+      </div>
+
+      @if (verified.results.length === 0) {
+        <mat-card appearance="outlined">
+          <mat-card-content>
+            <p class="empty-note">No verified results were returned for the selected papers.</p>
+          </mat-card-content>
+        </mat-card>
+      } @else {
+        <div class="verified-grid">
+          @for (paper of verified.results; track paper.key) {
+            <mat-card appearance="outlined">
+              <mat-card-content>
+                <div class="verified-top">
+                  <div class="verified-heading">
+                    <div class="badge-row">
+                      <span [class]="'badge stance-' + paper.stance">{{ paper.stance }}</span>
+                      <span class="badge score-badge">Score {{ paper.score }}/5</span>
+                      <span class="badge source-badge">{{ paper.evidence_source }}</span>
+                      @if (paper.has_notes) {
+                        <span class="badge notes-badge">Has Notes</span>
+                      }
+                    </div>
+                    <h3 class="verified-title">
+                      <a
+                        class="paper-link"
+                        [routerLink]="['/papers', paper.citekey]"
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        {{ paper.title }}
+                      </a>
+                    </h3>
+                    <p class="paper-submeta">
+                      <span class="citekey-chip">&#64;{{ paper.citekey }}</span>
+                      <span>{{ formatAuthors(paper.authors, paper.year) }}</span>
+                    </p>
+                  </div>
+
+                  <div class="copy-action">
+                    <button
+                      type="button"
+                      matButton="tonal"
+                      [attr.aria-label]="'Copy @' + paper.citekey"
+                      (click)="copyCitekey(paper.citekey)"
+                    >
+                      <mat-icon aria-hidden="true">content_copy</mat-icon>
+                      Copy &#64;{{ paper.citekey }}
+                    </button>
+                    <span
+                      class="copy-feedback"
+                      [class.is-visible]="!!copyFeedbackMap()[paper.citekey]"
+                      role="status"
+                      aria-atomic="true"
+                    >
+                      {{ copyFeedbackMap()[paper.citekey] ?? '' }}
+                    </span>
+                  </div>
+                </div>
+
+                @if (paper.context_summary) {
+                  <p class="context-summary">{{ paper.context_summary }}</p>
+                }
+
+                @if (paper.quotes.length > 0) {
+                  <div class="quotes-list">
+                    @for (q of paper.quotes; track $index) {
+                      <blockquote class="quote-item">
+                        <p class="quote-text">"{{ q.quote }}"</p>
+                        <footer class="quote-meta">
+                          @if (q.page) {
+                            <span class="page-label">{{ q.page }}</span>
+                          }
+                          <span class="badge source-badge">{{ q.source }}</span>
+                        </footer>
+                      </blockquote>
+                    }
+                  </div>
+                } @else {
+                  <p class="empty-note">No verbatim quotes extracted for this claim.</p>
+                }
+              </mat-card-content>
+            </mat-card>
+          }
+        </div>
+      }
+    </section>
+  }
+</div>

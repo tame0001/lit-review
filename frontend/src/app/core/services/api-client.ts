@@ -4,6 +4,8 @@ import { Observable, tap } from 'rxjs';
 import {
   AnalyzePaperResult,
   BonusUpdateResponse,
+  CitationScreenResponse,
+  CitationVerifyResponse,
   CollectionItem,
   HealthStatus,
   PaperDetailResponse,
@@ -100,6 +102,20 @@ export class ApiClient {
   analyzePaper(itemKey: string, force = false): Observable<AnalyzePaperResult> {
     return this.http.post<AnalyzePaperResult>(`${this.baseUrl}/sync/${itemKey}/analyze`, null, {
       params: new HttpParams().set('force', String(force)),
+    });
+  }
+
+  screenCitations(claim: string, maxCandidates = 20): Observable<CitationScreenResponse> {
+    return this.http.post<CitationScreenResponse>(`${this.baseUrl}/citations/screen`, {
+      claim,
+      max_candidates: maxCandidates,
+    });
+  }
+
+  verifyCitations(claim: string, paperKeys: string[]): Observable<CitationVerifyResponse> {
+    return this.http.post<CitationVerifyResponse>(`${this.baseUrl}/citations/verify`, {
+      claim,
+      paper_keys: paperKeys,
     });
   }
 }

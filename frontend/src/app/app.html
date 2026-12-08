@@ -29,6 +29,16 @@
               Research Focuses
             </a>
           </li>
+          <li>
+            <a
+              matButton="text"
+              routerLink="/citations"
+              routerLinkActive="is-active"
+              ariaCurrentWhenActive="page"
+            >
+              Citation Finder
+            </a>
+          </li>
         </ul>
       </nav>
     </div>
@@ -46,12 +56,7 @@
         <span class="status-badge is-offline">API Offline</span>
       }
 
-      <button
-        matButton="filled"
-        type="button"
-        [disabled]="syncing()"
-        (click)="triggerSync()"
-      >
+      <button matButton="filled" type="button" [disabled]="syncing()" (click)="triggerSync()">
         <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">sync</mat-icon>
         <span>{{ syncing() ? 'Syncing...' : 'Sync Now' }}</span>
       </button>
