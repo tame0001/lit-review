@@ -8,8 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+---
+
+## [0.4.0]
+
 ### Added
 
+- **Citation Finder (Backend & API):** Two-stage `CitationService` and REST endpoints (`POST /api/citations/screen`, `POST /api/citations/verify`) using Purdue GenAI (`gemma4:26b-a4b`) to screen indexed Obsidian-noted papers in paced batches and verify verbatim quotes with page labels from personal notes and Zotero PDF full text.
+- **Citation Finder (Frontend):** Lazy-loaded Angular UI (`/citations`) with claim screening, human-in-the-loop candidate selection and library autocomplete (`+ Add Paper from Library`), verified quote/stance cards, and accessible `@citekey` copy feedback.
 - **Backend (`make analyze`):** Terminal progress output in `SyncService.analyze_paper()` logging each paper (`@citekey`, `llm_source`, and title with `flush=True`) right before sending it to Purdue GenAI.
 
 ---
