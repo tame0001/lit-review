@@ -18,7 +18,7 @@ Key Capabilities:
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 import frontmatter
 from ..config import DATA_DIR, settings
 from .zotero_service import ZoteroService
@@ -129,13 +129,20 @@ class SyncService:
         obs_meta = note.get("metadata") if note else None
         self.idx.upsert_paper(self.idx.build_summary_record(paper, obs_meta))
 
-    def sync_paper(self, paper_key: str, force: bool = False) -> dict[str, Any]:
+    def sync_paper(
+        self,
+        paper_key: str,
+        force: bool = False,
+        annotations_by_pdf: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
         """
         Sync an individual paper from Zotero -> Scite -> Obsidian.
         Skips generating an Obsidian note if the paper has 0 highlights unless `force=True`.
         """
         paper = self.zot.get_paper_metadata(paper_key)
-        annotations = self.zot.get_pdf_annotations(paper_key)
+        annotations = self.zot.get_pdf_annotations(
+            paper_key, annotations_by_pdf=annotations_by_pdf
+        )
 
         if not annotations and not force:
             self._upsert_paper_index(paper)
@@ -232,10 +239,17 @@ class SyncService:
 
         changed_items, new_version = self.zot.get_changes_since(since_version)
         affected_keys = self._resolve_affected_paper_keys(changed_items)
+        annotations_by_pdf = (
+            self.zot.get_local_annotations_by_pdf() if affected_keys else None
+        )
 
         results: list[dict[str, Any]] = []
         for key in sorted(affected_keys):
-            results.append(self.sync_paper(key, force=force_full))
+            results.append(
+                self.sync_paper(
+                    key, force=force_full, annotations_by_pdf=annotations_by_pdf
+                )
+            )
 
         if force_full or changed_items:
             self.idx.replace_collections(self.zot.get_collections())
@@ -256,16 +270,18 @@ class SyncService:
         llm: LLMService,
         research_focuses: list[dict[str, Any]] | None = None,
         force: bool = False,
+        annotations_by_pdf: dict[str, list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         """
         Score relevance, extract structured insights (full-text preferred, abstract fallback),
         and update the Obsidian literature note. Skips papers already marked `llm_analyzed: true`
         unless `force=True`.
         """
-        if research_focuses is None:
-            research_focuses = settings.get_research_focuses(active_only=True)[
-                "focuses"
-            ]
+        active_focuses: list[dict[str, Any]] = (
+            research_focuses
+            if research_focuses is not None
+            else settings.get_research_focuses(active_only=True)["focuses"]
+        )
 
         paper = self.zot.get_paper_metadata(paper_key)
         citekey = paper["citekey"]
@@ -281,7 +297,9 @@ class SyncService:
                 "llm_source": meta.get("llm_source", "neither"),
             }
 
-        annotations = self.zot.get_pdf_annotations(paper_key)
+        annotations = self.zot.get_pdf_annotations(
+            paper_key, annotations_by_pdf=annotations_by_pdf
+        )
         existing_note = self.obs.get_literature_note(citekey)
         existing_meta = existing_note.get("metadata", {}) if existing_note else {}
 
@@ -320,7 +338,7 @@ class SyncService:
             analysis = llm.analyze_paper_content(
                 title=paper.get("title", ""),
                 text=analysis_text,
-                research_focuses=research_focuses,
+                research_focuses=active_focuses,
             )
             relevance_score = analysis["relevance_score"]
             llm_insights = {
@@ -332,7 +350,7 @@ class SyncService:
             relevance = llm.score_paper_relevance(
                 title=paper.get("title", ""),
                 abstract="",
-                research_focuses=research_focuses,
+                research_focuses=active_focuses,
             )
             relevance_score = relevance["relevance_score"]
             llm_insights = None
@@ -384,10 +402,11 @@ class SyncService:
         Analyze all primary papers in Zotero in parallel (capped at `max_workers` <= 10
         and rate-limited by `LLMService` to stay under Purdue GenAI's 20 req/min limit).
         """
-        if research_focuses is None:
-            research_focuses = settings.get_research_focuses(active_only=True)[
-                "focuses"
-            ]
+        active_focuses: list[dict[str, Any]] = (
+            research_focuses
+            if research_focuses is not None
+            else settings.get_research_focuses(active_only=True)["focuses"]
+        )
 
         raw_items = self.zot._get_items_raw()
         keys = [
@@ -395,13 +414,15 @@ class SyncService:
             for item in raw_items
             if item.get("data", {}).get("itemType") not in self.EXCLUDED_ITEM_TYPES
         ]
+        annotations_by_pdf = self.zot.get_local_annotations_by_pdf() if keys else None
         return llm.run_parallel(
             keys,
             lambda key: self.analyze_paper(
                 paper_key=key,
                 llm=llm,
-                research_focuses=research_focuses,
+                research_focuses=active_focuses,
                 force=force,
+                annotations_by_pdf=annotations_by_pdf,
             ),
             max_workers=max_workers,
         )
@@ -420,24 +441,28 @@ class SyncService:
             post = frontmatter.loads(
                 md_file.read_text(encoding="utf-8", errors="ignore")
             )
-            doi = post.metadata.get("doi")
-            citekey = post.metadata.get("citekey") or md_file.stem.lstrip("@")
+            meta = cast(dict[str, Any], post.metadata)
+            raw_doi = meta.get("doi")
+            doi = str(raw_doi).strip() if raw_doi else None
+            citekey = str(meta.get("citekey") or md_file.stem.lstrip("@"))
             if not doi:
                 continue
 
             checked += 1
             tallies = self.scite.get_tallies(doi)
             new_total = int(tallies.get("total", 0) or 0)
-            old_total = int(post.metadata.get("scite_total_citations", 0) or 0)
-            old_priority = float(post.metadata.get("priority_score", 0.0) or 0.0)
-            old_bonus = float(post.metadata.get("manual_bonus", 0.0) or 0.0)
-            year = post.metadata.get("year")
+            old_total = int(meta.get("scite_total_citations", 0) or 0)
+            old_priority = float(meta.get("priority_score", 0.0) or 0.0)
+            old_bonus = float(meta.get("manual_bonus", 0.0) or 0.0)
+            raw_year = meta.get("year")
+            year = (
+                int(raw_year)
+                if isinstance(raw_year, (int, str)) and str(raw_year).isdigit()
+                else None
+            )
 
-            if (
-                "relevance_score" in post.metadata
-                and post.metadata.get("relevance_score") is not None
-            ):
-                relevance_score = float(post.metadata["relevance_score"] or 0.0)
+            if "relevance_score" in meta and meta.get("relevance_score") is not None:
+                relevance_score = float(meta["relevance_score"] or 0.0)
             else:
                 base = LLMService.calculate_priority_score(
                     0.0, total_citations=old_total, year=year, manual_bonus=0.0
@@ -446,7 +471,7 @@ class SyncService:
                     max(
                         0.0, round(old_priority - base["priority_score"] - old_bonus, 1)
                     )
-                    if post.metadata.get("llm_analyzed")
+                    if meta.get("llm_analyzed")
                     else 0.0
                 )
 

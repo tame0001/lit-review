@@ -41,8 +41,51 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
         )
         self.assertEqual(parsed["tags"], ["machine-learning", "deep-vision"])
 
-    def test_get_pdf_annotations_uses_children_directly(self):
+    def test_get_pdf_annotations_local_uses_paginated_annotation_query(self):
         zot = ZoteroService.__new__(ZoteroService)
+        zot.is_local_available = True
+        zot._get_pdf_attachments = MagicMock(return_value=[{"data": {"key": "PDF1"}}])
+        zot._local_get_paginated = MagicMock(
+            return_value=[
+                {
+                    "data": {
+                        "key": "ANN1",
+                        "itemType": "annotation",
+                        "parentItem": "PDF1",
+                        "annotationColor": "#ffd400",
+                        "annotationPageLabel": "3",
+                        "annotationText": "Key finding",
+                    }
+                },
+                {
+                    "data": {
+                        "key": "ANN2",
+                        "itemType": "annotation",
+                        "parentItem": "PDF2",
+                        "annotationColor": "#ffd400",
+                        "annotationPageLabel": "1",
+                        "annotationText": "Other paper finding",
+                    }
+                },
+            ]
+        )
+        zot._get_children_raw = MagicMock(
+            side_effect=AssertionError(
+                "Should not call _get_children_raw in local mode"
+            )
+        )
+
+        annots = zot.get_pdf_annotations("PAPER1")
+        self.assertEqual(len(annots), 1)
+        self.assertEqual(annots[0]["key"], "ANN1")
+        self.assertEqual(annots[0]["category"], "finding")
+        zot._local_get_paginated.assert_called_once_with(
+            "items", {"itemType": "annotation"}
+        )
+
+    def test_get_pdf_annotations_cloud_uses_children(self):
+        zot = ZoteroService.__new__(ZoteroService)
+        zot.is_local_available = False
         zot._get_pdf_attachments = MagicMock(return_value=[{"data": {"key": "PDF1"}}])
         zot._get_children_raw = MagicMock(
             return_value=[
@@ -52,19 +95,95 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
                         "itemType": "annotation",
                         "annotationColor": "#ffd400",
                         "annotationPageLabel": "3",
-                        "annotationText": "Key finding",
+                        "annotationText": "Cloud finding",
                     }
                 }
             ]
         )
-        zot._local_get = MagicMock(
-            side_effect=AssertionError("Should not fetch all library annotations")
+        zot._local_get_paginated = MagicMock(
+            side_effect=AssertionError(
+                "Should not call _local_get_paginated in cloud mode"
+            )
         )
 
         annots = zot.get_pdf_annotations("PAPER1")
         self.assertEqual(len(annots), 1)
-        self.assertEqual(annots[0]["category"], "finding")
+        self.assertEqual(annots[0]["key"], "ANN1")
         zot._get_children_raw.assert_called_once_with("PDF1")
+
+    def test_get_pdf_annotations_uses_prefetched_map_without_extra_queries(self):
+        zot = ZoteroService.__new__(ZoteroService)
+        zot.is_local_available = True
+        zot._get_pdf_attachments = MagicMock(return_value=[{"data": {"key": "PDF1"}}])
+        zot._local_get_paginated = MagicMock(
+            side_effect=AssertionError(
+                "Should not query annotations when map is provided"
+            )
+        )
+        zot._get_children_raw = MagicMock(
+            side_effect=AssertionError("Should not query children when map is provided")
+        )
+
+        prefetched = {
+            "PDF1": [
+                {
+                    "data": {
+                        "key": "ANN1",
+                        "itemType": "annotation",
+                        "parentItem": "PDF1",
+                        "annotationColor": "#5fb236",
+                        "annotationPageLabel": "2",
+                        "annotationText": "Method highlight",
+                    }
+                }
+            ]
+        }
+        annots = zot.get_pdf_annotations("PAPER1", annotations_by_pdf=prefetched)
+        self.assertEqual(len(annots), 1)
+        self.assertEqual(annots[0]["category"], "method")
+
+    def test_sync_all_changes_prefetches_local_annotations_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            idx = IndexService(root / "index.db")
+            zot = MagicMock()
+            scite = MagicMock()
+
+            prefetched = {"PDF1": [], "PDF2": []}
+            zot.get_changes_since.return_value = (
+                [
+                    {"key": "K1", "data": {"itemType": "journalArticle"}},
+                    {"key": "K2", "data": {"itemType": "journalArticle"}},
+                ],
+                10,
+            )
+            zot.get_local_annotations_by_pdf.return_value = prefetched
+            zot.get_paper_metadata.side_effect = lambda k: {
+                "key": k,
+                "citekey": f"ck_{k}",
+                "title": f"Title {k}",
+                "authors": [],
+                "tags": [],
+                "collections": [],
+            }
+            zot.get_pdf_annotations.return_value = []
+            zot.get_collections.return_value = []
+
+            sync = SyncService(
+                zotero_service=zot,
+                scite_service=scite,
+                obsidian_service=obs,
+                index_service=idx,
+                state_path=root / ".sync_state.json",
+            )
+            res = sync.sync_all_changes()
+
+            self.assertEqual(res["affected_papers"], 2)
+            zot.get_local_annotations_by_pdf.assert_called_once_with()
+            self.assertEqual(zot.get_pdf_annotations.call_count, 2)
+            for call in zot.get_pdf_annotations.call_args_list:
+                self.assertIs(call.kwargs["annotations_by_pdf"], prefetched)
 
     def test_obsidian_path_traversal_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -113,6 +232,7 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
                 "doe2024", 5.0, LLMService.calculate_priority_score
             )
             self.assertIsNotNone(updated)
+            assert updated is not None
             self.assertEqual(updated["manual_bonus"], 5.0)
             self.assertEqual(
                 updated["priority_score"], round(scores["priority_score"] + 5.0, 1)

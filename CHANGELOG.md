@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Zotero Annotations:** Pre-fetch local Zotero annotations once per batch sync/analysis run instead of per paper, and update the corresponding backend unit tests.
+- **Backend Type Safety:** Resolve all 29 Pyright type errors across `SciteService`, `IndexService`, `ObsidianService`, `SyncService`, and backend unit tests (`uv run pyright` passes cleanly).
+
 ---
 
 ## [0.4.0]

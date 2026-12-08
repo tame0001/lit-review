@@ -490,7 +490,7 @@ class IndexService:
                     post = frontmatter.loads(
                         md_file.read_text(encoding="utf-8", errors="ignore")
                     )
-                    ck = post.metadata.get("citekey") or md_file.stem.lstrip("@")
+                    ck = str(post.metadata.get("citekey") or md_file.stem.lstrip("@"))
                     obs_meta_by_citekey[ck] = post.metadata
                 except Exception:
                     continue

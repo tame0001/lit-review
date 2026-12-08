@@ -31,7 +31,7 @@ class SciteService:
         self.timeout = timeout
         self.client = httpx2.Client(headers=self.headers, timeout=self.timeout)
 
-    def get_tallies(self, doi: str) -> dict[str, int]:
+    def get_tallies(self, doi: str | None) -> dict[str, int]:
         """
         Feature 1: Fetch citation tallies (supporting, contrasting, mentioning).
         Works with or without an API key (public tallies endpoint).
@@ -54,7 +54,7 @@ class SciteService:
 
         return {"supporting": 0, "contrasting": 0, "mentioning": 0, "total": 0}
 
-    def get_contrasting_snippets(self, doi: str) -> list[dict[str, Any]]:
+    def get_contrasting_snippets(self, doi: str | None) -> list[dict[str, Any]]:
         """
         Feature 2: Extract text snippets where other authors disputed or contrasted this paper.
         Requires Scite subscription / API access.

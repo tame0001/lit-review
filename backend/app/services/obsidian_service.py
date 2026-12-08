@@ -23,7 +23,7 @@ Features Implemented:
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 import frontmatter
 from ..config import settings
 
@@ -425,17 +425,20 @@ class ObsidianService:
             return None
 
         post = frontmatter.loads(file_path.read_text(errors="ignore"))
+        meta = cast(dict[str, Any], post.metadata)
         new_bonus = round(manual_bonus, 1)
-        old_bonus = float(post.metadata.get("manual_bonus", 0.0) or 0.0)
-        old_score = float(post.metadata.get("priority_score", 0.0) or 0.0)
-        total_citations = int(post.metadata.get("scite_total_citations", 0) or 0)
-        year = post.metadata.get("year")
+        old_bonus = float(meta.get("manual_bonus", 0.0) or 0.0)
+        old_score = float(meta.get("priority_score", 0.0) or 0.0)
+        total_citations = int(meta.get("scite_total_citations", 0) or 0)
+        raw_year = meta.get("year")
+        year = (
+            int(raw_year)
+            if isinstance(raw_year, (int, str)) and str(raw_year).isdigit()
+            else None
+        )
 
-        if (
-            "relevance_score" in post.metadata
-            and post.metadata.get("relevance_score") is not None
-        ):
-            relevance_score = float(post.metadata["relevance_score"] or 0.0)
+        if "relevance_score" in meta and meta.get("relevance_score") is not None:
+            relevance_score = float(meta["relevance_score"] or 0.0)
         else:
             # Backwards-compatible inference for older notes without stored relevance_score
             base = score_fn(
@@ -443,7 +446,7 @@ class ObsidianService:
             )
             relevance_score = (
                 max(0.0, round(old_score - base["priority_score"] - old_bonus, 1))
-                if post.metadata.get("llm_analyzed")
+                if meta.get("llm_analyzed")
                 else 0.0
             )
 

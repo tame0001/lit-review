@@ -516,7 +516,32 @@ class ZoteroService:
             print(f"PDF text extraction failed for {pdf_key}: {e}")
             return None
 
-    def get_pdf_annotations(self, item_key: str) -> list[dict[str, Any]]:
+    def get_local_annotations_by_pdf(self) -> dict[str, list[dict[str, Any]]] | None:
+        """
+        Fetch all PDF annotations once from Zotero localhost API (Invariant #5)
+        and group them by parent PDF attachment key.
+        Returns None in cloud mode or if the local query fails.
+        """
+        if not self.is_local_available:
+            return None
+
+        try:
+            all_annots = self._local_get_paginated("items", {"itemType": "annotation"})
+        except Exception:
+            return None
+
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for annot in all_annots:
+            parent_key = annot.get("data", {}).get("parentItem")
+            if parent_key:
+                grouped.setdefault(parent_key, []).append(annot)
+        return grouped
+
+    def get_pdf_annotations(
+        self,
+        item_key: str,
+        annotations_by_pdf: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> list[dict[str, Any]]:
         """
         Extract highlights, marginal notes, and quotes attached to a paper's PDF.
         Maps colors to categories (finding, method, limitation, quote).
@@ -528,23 +553,13 @@ class ZoteroService:
 
         annotations_result = []
 
-        all_local_annots: list[dict[str, Any]] | None = None
-        if self.is_local_available:
-            try:
-                all_local_annots = self._local_get_paginated(
-                    "items", {"itemType": "annotation"}
-                )
-            except Exception:
-                all_local_annots = None
+        if annotations_by_pdf is None:
+            annotations_by_pdf = self.get_local_annotations_by_pdf()
 
         for pdf in pdf_attachments:
             pdf_key = pdf["data"]["key"]
-            if all_local_annots is not None:
-                raw_annots = [
-                    a
-                    for a in all_local_annots
-                    if a.get("data", {}).get("parentItem") == pdf_key
-                ]
+            if annotations_by_pdf is not None:
+                raw_annots = annotations_by_pdf.get(pdf_key, [])
             else:
                 raw_annots = self._get_children_raw(pdf_key)
 
