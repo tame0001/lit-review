@@ -1,7 +1,7 @@
 """Pydantic schemas for FastAPI request and response models."""
 
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class HealthResponse(BaseModel):
@@ -124,3 +124,93 @@ class PaperLookupResponse(BaseModel):
     found: bool
     match_type: Literal["doi", "arxiv", "title", "none"]
     paper: PaperLookupMatch | None = None
+
+
+class CitationScreenRequest(BaseModel):
+    claim: str = Field(
+        min_length=1,
+        description="Manuscript claim, statement, or paragraph to find citations for",
+    )
+    max_candidates: int = Field(default=20, ge=1, le=100)
+
+    @field_validator("claim")
+    @classmethod
+    def validate_claim(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Claim cannot be empty.")
+        return clean
+
+
+class CitationCandidate(BaseModel):
+    key: str
+    citekey: str
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    priority_score: float = 0.0
+    has_notes: bool = False
+    score: int
+    rationale: str = ""
+
+
+class CitationScreenResponse(BaseModel):
+    claim: str
+    papers_screened: int
+    batches_run: int
+    candidates: list[CitationCandidate]
+
+
+class CitationVerifyRequest(BaseModel):
+    claim: str = Field(
+        min_length=1,
+        description="Manuscript claim, statement, or paragraph to verify",
+    )
+    paper_keys: list[str] = Field(
+        min_length=1,
+        max_length=50,
+        description="Selected Zotero keys or @citekeys to verify",
+    )
+
+    @field_validator("claim")
+    @classmethod
+    def validate_claim(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Claim cannot be empty.")
+        return clean
+
+    @field_validator("paper_keys")
+    @classmethod
+    def validate_paper_keys(cls, values: list[str]) -> list[str]:
+        cleaned = [v.strip() for v in values if v.strip()]
+        if not cleaned:
+            raise ValueError("At least one paper key or citekey is required.")
+        return cleaned
+
+
+class CitationQuote(BaseModel):
+    quote: str
+    page: str | None = None
+    source: Literal["my-notes", "full-text", "abstract"]
+
+
+class CitationVerifiedPaper(BaseModel):
+    key: str
+    citekey: str
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    has_notes: bool = False
+    evidence_source: Literal["full-text", "my-notes", "abstract", "neither"]
+    stance: Literal["supporting", "contrasting", "context", "weak"]
+    score: int
+    context_summary: str = ""
+    quotes: list[CitationQuote] = []
+
+
+class CitationVerifyResponse(BaseModel):
+    claim: str
+    papers_verified: int
+    not_found: list[str] = []
+    results: list[CitationVerifiedPaper]

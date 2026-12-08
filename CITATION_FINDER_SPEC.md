@@ -65,7 +65,7 @@ We will build and review **one batch at a time**, running `ruff`, `pyright`, `li
   - Extract verbatim quotes + plain page numbers (`p. X`) + context summary (prioritizing user notes/highlights + PDF `[Page N]` text, with notes/abstract fallback).
   - Add unit tests + verify on 3 real papers from your library.
 
-- [ ] **Batch 3 — FastAPI Endpoints & Pydantic Schemas**
+- [x] **Batch 3 — FastAPI Endpoints & Pydantic Schemas**
   - Add request/response models in `backend/app/models/schemas.py`.
   - Create `backend/app/routers/citations.py` (`POST /api/citations/screen`, `POST /api/citations/verify`), wire `dependencies.py` & `main.py`, and update `backend/README.md`.
   - Add `TestClient` endpoint tests.

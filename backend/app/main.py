@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import REPO_ROOT
 from .dependencies import ObsidianDep, ZoteroDep
 from .models.schemas import HealthResponse
-from .routers import papers, sync, config
+from .routers import papers, sync, config, citations
 
 
 def _load_app_version() -> str:
@@ -48,6 +48,7 @@ app.add_middleware(
 app.include_router(papers.router)
 app.include_router(sync.router)
 app.include_router(config.router)
+app.include_router(citations.router)
 
 
 @app.get("/api/health", tags=["system"])

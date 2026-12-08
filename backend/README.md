@@ -22,6 +22,7 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
 - `obsidian_service.py` — Reads and non-destructively updates `@citekey.md` notes in `obsidian/01-Literature/`.
 - `index_service.py` — SQLite WAL read-cache (`.lit_review_index.db`) for fast UI queries.
 - `sync_service.py` — Orchestrates incremental delta sync, single-paper sync, parallel LLM analysis, and citation refreshes.
+- `citation_service.py` — Two-stage Citation Finder (`gemma4:26b-a4b`): batched library screening (`screen_citations`) and full-text/notes quote verification (`verify_citations`).
 
 ## Full API Endpoint Reference
 
@@ -46,3 +47,7 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
 - `GET /api/config/research-focuses` — List active/all research focuses from `research_focus.json` (`active_only=false`).
 - `POST /api/config/research-focuses` — Add a new research focus (`title`, `description`).
 - `DELETE /api/config/research-focuses/{focus_id}` — Remove a completed research focus.
+
+### Citation Finder (`backend/app/routers/citations.py`)
+- `POST /api/citations/screen` — Stage 1 batched screening of Obsidian-noted papers against a draft claim (`claim`, `max_candidates`).
+- `POST /api/citations/verify` — Stage 2 deep verification of selected papers returning stance, context summary, and verbatim quotes with plain page numbers (`claim`, `paper_keys`).

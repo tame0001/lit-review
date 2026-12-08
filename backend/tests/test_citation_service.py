@@ -3,8 +3,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from fastapi.testclient import TestClient
 import httpx2
 
+from app.dependencies import get_citation_service
+from app.main import app
 from app.services.citation_service import CitationService
 from app.services.index_service import IndexService
 from app.services.llm_service import LLMService
@@ -600,3 +603,148 @@ class TestCitationServiceStage2(unittest.TestCase):
             svc.verify_citations("   ", ["K1"])
         with self.assertRaises(ValueError):
             svc.verify_citations("Valid claim", ["", "  "])
+
+
+class TestCitationRouter(unittest.TestCase):
+    def setUp(self):
+        self.mock_service = MagicMock(spec=CitationService)
+        app.dependency_overrides[get_citation_service] = lambda: self.mock_service
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+
+    def test_openapi_registers_citation_routes(self):
+        paths = self.client.get("/openapi.json").json()["paths"]
+        self.assertIn("/api/citations/screen", paths)
+        self.assertIn("/api/citations/verify", paths)
+
+    def test_screen_endpoint_happy_path(self):
+        self.mock_service.screen_citations.return_value = {
+            "claim": "Digital literacy limits adoption.",
+            "papers_screened": 120,
+            "batches_run": 4,
+            "candidates": [
+                {
+                    "key": "K1",
+                    "citekey": "gumbi2023",
+                    "title": "Gumbi Review",
+                    "authors": ["Gumbi"],
+                    "year": 2023,
+                    "priority_score": 83.4,
+                    "has_notes": True,
+                    "score": 5,
+                    "rationale": "Direct match.",
+                }
+            ],
+        }
+        resp = self.client.post(
+            "/api/citations/screen",
+            json={
+                "claim": "  Digital literacy limits adoption.  ",
+                "max_candidates": 15,
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["papers_screened"], 120)
+        self.assertEqual(data["candidates"][0]["citekey"], "gumbi2023")
+        self.mock_service.screen_citations.assert_called_once_with(
+            claim="Digital literacy limits adoption.",
+            max_candidates=15,
+        )
+
+    def test_verify_endpoint_happy_path(self):
+        self.mock_service.verify_citations.return_value = {
+            "claim": "Cost limits adoption.",
+            "papers_verified": 1,
+            "not_found": [],
+            "results": [
+                {
+                    "key": "K2",
+                    "citekey": "dibbern2024",
+                    "title": "Dibbern Survey",
+                    "authors": ["Dibbern"],
+                    "year": 2024,
+                    "has_notes": True,
+                    "evidence_source": "my-notes",
+                    "stance": "supporting",
+                    "score": 5,
+                    "context_summary": "Highlights high investment costs.",
+                    "quotes": [
+                        {
+                            "quote": "Economic and financial resources stand out.",
+                            "page": "p. 6",
+                            "source": "my-notes",
+                        }
+                    ],
+                }
+            ],
+        }
+        resp = self.client.post(
+            "/api/citations/verify",
+            json={"claim": "Cost limits adoption.", "paper_keys": [" K2 ", "  "]},
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["papers_verified"], 1)
+        self.assertEqual(data["results"][0]["quotes"][0]["page"], "p. 6")
+        self.mock_service.verify_citations.assert_called_once_with(
+            claim="Cost limits adoption.",
+            paper_keys=["K2"],
+        )
+
+    def test_validation_errors_return_422(self):
+        r1 = self.client.post("/api/citations/screen", json={"claim": "   "})
+        self.assertEqual(r1.status_code, 422)
+
+        r2 = self.client.post(
+            "/api/citations/verify",
+            json={"claim": "Valid claim", "paper_keys": ["   ", ""]},
+        )
+        self.assertEqual(r2.status_code, 422)
+
+    def test_error_mapping_for_upstream_failures(self):
+        self.mock_service.screen_citations.side_effect = RuntimeError(
+            "Missing GENAI_API_KEY"
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/citations/screen", json={"claim": "Test"}
+            ).status_code,
+            503,
+        )
+
+        self.mock_service.screen_citations.side_effect = httpx2.ReadTimeout("timed out")
+        self.assertEqual(
+            self.client.post(
+                "/api/citations/screen", json={"claim": "Test"}
+            ).status_code,
+            504,
+        )
+
+        self.mock_service.verify_citations.side_effect = ValueError("Invalid JSON")
+        self.assertEqual(
+            self.client.post(
+                "/api/citations/verify", json={"claim": "Test", "paper_keys": ["K1"]}
+            ).status_code,
+            502,
+        )
+
+        req = httpx2.Request(
+            "POST", "https://genai.rcac.purdue.edu/api/chat/completions"
+        )
+        rate_resp = httpx2.Response(
+            400,
+            request=req,
+            text='{"detail":"Rate limit exceeded. Please try again later."}',
+        )
+        self.mock_service.verify_citations.side_effect = httpx2.HTTPStatusError(
+            "400 Bad Request", request=req, response=rate_resp
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/citations/verify", json={"claim": "Test", "paper_keys": ["K1"]}
+            ).status_code,
+            503,
+        )
