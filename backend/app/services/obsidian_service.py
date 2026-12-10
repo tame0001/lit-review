@@ -26,10 +26,12 @@ from pathlib import Path
 from typing import Any, cast
 import frontmatter
 from ..config import settings
+from .index_service import normalize_doi, normalize_title
 
 
 class ObsidianService:
     PERSONAL_NOTES_HEADER = "## 📝 My Personal Reading Notes"
+    _FORBIDDEN_FILENAME_CHARS = ("/", "\\", "\x00", "*", '"', "<", ">", "|", "?")
 
     def __init__(self, vault_path: str | Path | None = None):
         self.vault_path = (
@@ -51,18 +53,72 @@ class ObsidianService:
         return created
 
     def _resolve_note_path(self, citekey: str) -> Path:
-        """Resolve @citekey.md safely inside 01-Literature/, rejecting path traversal."""
+        """Resolve @citekey.md safely inside 01-Literature/, rejecting unsafe characters."""
         if (
             not citekey
-            or any(c in citekey for c in ("/", "\\", "\x00"))
+            or any(c in citekey for c in self._FORBIDDEN_FILENAME_CHARS)
             or ".." in citekey
         ):
             raise ValueError(f"Invalid citekey: {citekey!r}")
+        safe_stem = citekey.replace(":", "-")
         lit_root = self.lit_dir.resolve()
-        note_path = (lit_root / f"@{citekey}.md").resolve()
+        note_path = (lit_root / f"@{safe_stem}.md").resolve()
         if not note_path.is_relative_to(lit_root):
             raise ValueError(f"Citekey escapes literature directory: {citekey!r}")
         return note_path
+
+    @staticmethod
+    def _note_belongs_to_paper(
+        existing_meta: dict[str, Any], paper_metadata: dict[str, Any]
+    ) -> bool:
+        """Determine whether an existing note belongs to `paper_metadata`."""
+        zotero_key = str(paper_metadata.get("key") or "")
+        existing_zkey = existing_meta.get("zotero_key")
+        if existing_zkey:
+            return bool(zotero_key and str(existing_zkey) == zotero_key)
+
+        # Legacy note without zotero_key: match by normalized DOI, then normalized title
+        paper_doi = normalize_doi(paper_metadata.get("doi"))
+        raw_existing_doi = existing_meta.get("doi")
+        existing_doi = normalize_doi(
+            str(raw_existing_doi) if raw_existing_doi else None
+        )
+        if paper_doi and existing_doi:
+            return paper_doi == existing_doi
+
+        paper_title = normalize_title(paper_metadata.get("title"))
+        raw_existing_title = existing_meta.get("title")
+        existing_title = normalize_title(
+            str(raw_existing_title) if raw_existing_title else None
+        )
+        if paper_title and existing_title:
+            return paper_title == existing_title
+
+        return False
+
+    def resolve_citekey(self, paper_metadata: dict[str, Any]) -> str:
+        """
+        Resolve the non-colliding citekey for `paper_metadata` without mutating it.
+        Uses `{citekey}_{zotero_key}` if `@citekey.md` exists and belongs to another paper.
+        """
+        base = str(paper_metadata.get("citekey") or "unknown")
+        zotero_key = paper_metadata.get("key")
+        if not zotero_key:
+            return base
+
+        file_path = self._resolve_note_path(base)
+        if not file_path.exists():
+            return base
+
+        try:
+            probe = frontmatter.loads(file_path.read_text(errors="ignore"))
+            existing_meta = cast(dict[str, Any], probe.metadata)
+        except Exception:
+            return base
+
+        if self._note_belongs_to_paper(existing_meta, paper_metadata):
+            return base
+        return f"{base}_{zotero_key}"
 
     def note_exists(self, citekey: str) -> bool:
         """Check if an atomic note for @citekey exists in 01-Literature/."""
@@ -139,19 +195,9 @@ class ObsidianService:
         """
         self.ensure_directories()
 
-        citekey = paper_metadata.get("citekey", "unknown")
+        citekey = self.resolve_citekey(paper_metadata)
         zotero_key = paper_metadata.get("key")
         file_path = self._resolve_note_path(citekey)
-        if file_path.exists() and zotero_key:
-            try:
-                probe = frontmatter.loads(file_path.read_text(errors="ignore"))
-                existing_zkey = probe.metadata.get("zotero_key")
-                if existing_zkey and existing_zkey != zotero_key:
-                    citekey = f"{citekey}_{zotero_key}"
-                    paper_metadata["citekey"] = citekey
-                    file_path = self._resolve_note_path(citekey)
-            except Exception:
-                pass
         annotations = annotations or []
         methods = methods or []
         topics = topics or []

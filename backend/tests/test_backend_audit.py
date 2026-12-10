@@ -204,7 +204,211 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
 
             self.assertEqual(path1.name, "@smith2024.md")
             self.assertEqual(path2.name, "@smith2024_KEY2.md")
-            self.assertEqual(p2["citekey"], "smith2024_KEY2")
+            # Caller dict must not be mutated as a side effect
+            self.assertEqual(p2["citekey"], "smith2024")
+            self.assertEqual(obs.resolve_citekey(p2), "smith2024_KEY2")
+            note2 = obs.get_literature_note("smith2024_KEY2")
+            self.assertIsNotNone(note2)
+            assert note2 is not None
+            self.assertEqual(note2["metadata"]["citekey"], "smith2024_KEY2")
+
+    def test_citekey_with_colon_uses_safe_filename_and_preserves_frontmatter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = ObsidianService(tmp)
+            paper = {"key": "K1", "citekey": "Smith:2024", "title": "Colon Paper"}
+            path = obs.create_or_update_literature_note(paper)
+
+            self.assertEqual(path.name, "@Smith-2024.md")
+            note = obs.get_literature_note("Smith:2024")
+            self.assertIsNotNone(note)
+            assert note is not None
+            self.assertEqual(note["metadata"]["citekey"], "Smith:2024")
+
+            for bad_ck in ("foo*bar", "foo?bar", "foo<bar"):
+                with self.assertRaises(ValueError):
+                    obs.get_literature_note(bad_ck)
+
+    def test_legacy_note_collision_protected_and_matching_paper_backfills_zotero_key(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = ObsidianService(tmp)
+            obs.ensure_directories()
+            legacy_path = obs.lit_dir / "@smith2024.md"
+            legacy_path.write_text(
+                "---\n"
+                "citekey: smith2024\n"
+                "title: Original Paper\n"
+                "doi: 10.1000/orig\n"
+                "---\n\n"
+                "## 📝 My Personal Reading Notes\n"
+                "Important legacy note.\n",
+                encoding="utf-8",
+            )
+
+            different = {
+                "key": "KEY2",
+                "citekey": "smith2024",
+                "title": "Different Paper",
+                "doi": "10.1000/other",
+            }
+            self.assertEqual(obs.resolve_citekey(different), "smith2024_KEY2")
+            p2_path = obs.create_or_update_literature_note(different)
+            self.assertEqual(p2_path.name, "@smith2024_KEY2.md")
+            self.assertIn(
+                "Important legacy note.", legacy_path.read_text(encoding="utf-8")
+            )
+
+            matching = {
+                "key": "KEY1",
+                "citekey": "smith2024",
+                "title": "Original Paper",
+                "doi": "https://doi.org/10.1000/ORIG",
+            }
+            self.assertEqual(obs.resolve_citekey(matching), "smith2024")
+            obs.create_or_update_literature_note(matching)
+            loaded = obs.get_literature_note("smith2024")
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded["metadata"]["zotero_key"], "KEY1")
+
+    def test_sync_and_analyze_disambiguate_before_reading_existing_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            idx = IndexService(root / "index.db")
+
+            obs.create_or_update_literature_note(
+                {
+                    "key": "KEY1",
+                    "citekey": "smith2024",
+                    "title": "First Paper",
+                    "year": 2024,
+                    "doi": "10.1000/first",
+                },
+                scite_metrics={
+                    "supporting": 5,
+                    "contrasting": 0,
+                    "mentioning": 45,
+                    "total": 50,
+                },
+                llm_insights={
+                    "method_of_study": "RCT",
+                    "key_findings": ["Finding 1"],
+                    "limitations": [],
+                },
+                priority_scores={
+                    "relevance_score": 40.0,
+                    "priority_score": 85.0,
+                    "manual_bonus": 15.0,
+                },
+            )
+
+            zot = MagicMock()
+            zot.get_paper_metadata.return_value = {
+                "key": "KEY2",
+                "citekey": "smith2024",
+                "title": "Second Paper",
+                "authors": ["Smith"],
+                "year": 2024,
+                "doi": "10.1000/second",
+                "abstract": "Second paper abstract.",
+                "tags": [],
+                "collections": [],
+            }
+            zot.get_pdf_annotations.return_value = []
+            zot.get_pdf_full_text.return_value = None
+
+            scite = MagicMock()
+            scite.get_tallies.return_value = {
+                "supporting": 0,
+                "contrasting": 0,
+                "mentioning": 1,
+                "total": 1,
+            }
+
+            sync = SyncService(
+                zotero_service=zot,
+                scite_service=scite,
+                obsidian_service=obs,
+                index_service=idx,
+                state_path=root / ".sync_state.json",
+            )
+            sync_res = sync.sync_paper("KEY2", force=True)
+            self.assertEqual(sync_res["citekey"], "smith2024_KEY2")
+            self.assertEqual(sync_res["status"], "created")
+
+            note2 = obs.get_literature_note("smith2024_KEY2")
+            self.assertIsNotNone(note2)
+            assert note2 is not None
+            self.assertEqual(note2["metadata"]["manual_bonus"], 0.0)
+            self.assertEqual(note2["metadata"]["scite_total_citations"], 1)
+
+            mock_llm = MagicMock()
+            mock_llm.analyze_paper_content.return_value = {
+                "relevance_score": 30.0,
+                "matched_focus": "Topic",
+                "rationale": "Relevant",
+                "method_of_study": "Survey",
+                "key_findings": ["Finding 2"],
+                "limitations": [],
+            }
+            mock_llm.calculate_priority_score.side_effect = (
+                LLMService.calculate_priority_score
+            )
+            analyze_res = sync.analyze_paper(
+                "KEY2", llm=mock_llm, research_focuses=[{"title": "Topic"}], force=False
+            )
+            self.assertEqual(analyze_res["status"], "analyzed")
+            self.assertEqual(analyze_res["citekey"], "smith2024_KEY2")
+            mock_llm.analyze_paper_content.assert_called_once()
+
+    def test_rebuild_from_sources_matches_obsidian_ownership_regardless_of_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            idx = IndexService(root / "index.db")
+
+            obs.create_or_update_literature_note(
+                {
+                    "key": "KEY2",
+                    "citekey": "smith2024",
+                    "title": "Paper 2",
+                    "year": 2024,
+                }
+            )
+
+            zot = MagicMock()
+            zot.get_read_papers.return_value = [
+                {
+                    "key": "KEY1",
+                    "citekey": "smith2024",
+                    "title": "Paper 1",
+                    "authors": [],
+                    "tags": [],
+                    "collections": [],
+                },
+                {
+                    "key": "KEY2",
+                    "citekey": "smith2024",
+                    "title": "Paper 2",
+                    "authors": [],
+                    "tags": [],
+                    "collections": [],
+                },
+            ]
+            zot.get_collections.return_value = []
+
+            idx.rebuild_from_sources(zot, obs)
+            p1 = idx.get_paper_by_key("KEY1")
+            p2 = idx.get_paper_by_key("KEY2")
+            self.assertIsNotNone(p1)
+            self.assertIsNotNone(p2)
+            assert p1 is not None and p2 is not None
+            self.assertEqual(p2["citekey"], "smith2024")
+            self.assertTrue(p2["has_obsidian_note"])
+            self.assertEqual(p1["citekey"], "smith2024_KEY1")
+            self.assertFalse(p1["has_obsidian_note"])
 
     def test_bonus_update_is_deterministic(self):
         with tempfile.TemporaryDirectory() as tmp:

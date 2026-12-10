@@ -140,6 +140,8 @@ class SyncService:
         Skips generating an Obsidian note if the paper has 0 highlights unless `force=True`.
         """
         paper = self.zot.get_paper_metadata(paper_key)
+        citekey = self.obs.resolve_citekey(paper)
+        paper = {**paper, "citekey": citekey}
         annotations = self.zot.get_pdf_annotations(
             paper_key, annotations_by_pdf=annotations_by_pdf
         )
@@ -284,7 +286,8 @@ class SyncService:
         )
 
         paper = self.zot.get_paper_metadata(paper_key)
-        citekey = paper["citekey"]
+        citekey = self.obs.resolve_citekey(paper)
+        paper = {**paper, "citekey": citekey}
 
         if self.obs.is_llm_analyzed(citekey) and not force:
             existing = self.obs.get_literature_note(citekey) or {}

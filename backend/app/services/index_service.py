@@ -484,26 +484,37 @@ class IndexService:
     def rebuild_from_sources(self, zot: Any, obs: Any) -> int:
         """Full index rebuild from Zotero + Obsidian frontmatter."""
         obs_meta_by_citekey: dict[str, dict[str, Any]] = {}
+        obs_citekey_by_zotero_key: dict[str, str] = {}
         if obs.lit_dir.exists():
-            for md_file in obs.lit_dir.glob("@*.md"):
+            for md_file in sorted(obs.lit_dir.glob("@*.md")):
                 try:
                     post = frontmatter.loads(
                         md_file.read_text(encoding="utf-8", errors="ignore")
                     )
                     ck = str(post.metadata.get("citekey") or md_file.stem.lstrip("@"))
                     obs_meta_by_citekey[ck] = post.metadata
+                    zkey = post.metadata.get("zotero_key")
+                    if zkey:
+                        obs_citekey_by_zotero_key[str(zkey)] = ck
                 except Exception:
                     continue
 
-        papers = zot.get_read_papers(limit=10000)
-        seen_citekeys: set[str] = set()
+        papers = sorted(
+            zot.get_read_papers(limit=10000),
+            key=lambda p: str(p.get("key") or ""),
+        )
+        seen_citekeys: set[str] = set(obs_citekey_by_zotero_key.values())
         records = []
         for p in papers:
-            ck = p["citekey"]
-            if ck in seen_citekeys:
-                ck = f"{ck}_{p['key']}"
-                p = {**p, "citekey": ck}
+            key = str(p.get("key") or "")
+            if key in obs_citekey_by_zotero_key:
+                ck = obs_citekey_by_zotero_key[key]
+            else:
+                ck = obs.resolve_citekey(p)
+                if ck in seen_citekeys:
+                    ck = f"{p['citekey']}_{key}"
             seen_citekeys.add(ck)
+            p = {**p, "citekey": ck}
             records.append(self.build_summary_record(p, obs_meta_by_citekey.get(ck)))
         self.upsert_papers(records)
 

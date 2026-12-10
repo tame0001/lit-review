@@ -8,31 +8,13 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 > - **Fixed after 2026-12-08 audit:**
 >   - Bug 1.1 (broken `get_pdf_annotations` unit test and repeated full-library localhost annotation fetches during batch sync / analysis) has been resolved and removed.
 >   - Bug 1.2 (29 Pyright type errors across `backend/`) has been resolved and removed (`uv run pyright` passes with 0 errors).
+>   - Bugs 1.3, 1.4, and 1.5 (plus the hidden `paper_metadata` mutation in 2.6): up-front citekey collision resolution, legacy-note ownership protection, deterministic SQLite/Obsidian parity, and Obsidian/Dropbox-safe `:` filename sanitization have been resolved and removed.
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
 ---
 
 ## Phase 1: Backend Bugs, Performance, and Data Integrity
-
-### 1.3 Citekey collision handling reads the *other* paper's note before disambiguating
-- **Files:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L149-L215), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L270-L286), [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L142-L154)
-- **Issue:** Disambiguation (`{citekey}_{zotero_key}`) happens only inside `create_or_update_literature_note()`. Before that point, `sync_paper()` and `analyze_paper()` already call `get_literature_note(paper["citekey"])` and `is_llm_analyzed(citekey)` with the **base** citekey. When two papers collide, the second paper:
-  - reuses the first paper's Scite tallies, `relevance_score`, and `manual_bonus` when computing its own priority, and
-  - can be wrongly skipped as `skipped_already_analyzed` because the *first* paper was analyzed.
-- **Fix direction:** Resolve the final citekey from `zotero_key` once, up front, in a single helper. Use it for every read and write.
-
-### 1.4 Collision protection doesn't cover legacy notes, and SQLite and Obsidian can disagree
-- **Files:** [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L145-L154), [index_service.py](file:///home/tam/github/lit-review/backend/app/services/index_service.py#L498-L508)
-- **Issues:**
-  1. Disambiguation only triggers when the existing note has a `zotero_key`. Legacy notes written before `zotero_key` was added have none, so a colliding paper still **overwrites** them silently.
-  2. `rebuild_from_sources()` disambiguates by *Zotero iteration order* (the first one seen keeps the base key). `ObsidianService` disambiguates by *who owns the file*. These two rules can give the same paper different citekeys in SQLite and in Obsidian, breaking frontmatter merges and `WHERE citekey = ?` updates.
-- **Fix direction:** Use one deterministic rule (for example, look up the owner by `zotero_key` across existing notes) and add a one-time backfill of `zotero_key` into legacy notes.
-
-### 1.5 Citekeys with `:` produce note filenames that Obsidian and Dropbox reject
-- **Files:** [zotero_service.py](file:///home/tam/github/lit-review/backend/app/services/zotero_service.py#L236-L244), [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L53-L65)
-- **Issue:** `_extract_citekey()` accepts `:` (`[A-Za-z0-9_.:+-]+`), and the citekey goes straight into the filename `@{citekey}.md`. Obsidian forbids `: * " \ / < > | ?` in note names, and the vault lives in Dropbox, which conflicts on Windows and macOS clients. `_resolve_note_path()` only blocks traversal characters.
-- **Fix direction:** Keep the raw citekey in frontmatter, but map it to a filesystem-safe filename (for example, replace `:` with `-`). Look notes up by that mapped name.
 
 ### 1.6 Bonus and status set on papers *without* a note are lost on the next sync
 - **Files:** [papers.py](file:///home/tam/github/lit-review/backend/app/routers/papers.py#L111-L170), [index_service.py](file:///home/tam/github/lit-review/backend/app/services/index_service.py#L466-L482), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L140-L147)
@@ -113,10 +95,8 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
   - `score_paper_relevance` (`L205`) and `analyze_paper_content` (`L332`) still call raw `int(result.get("rating", 0))`, which fails on strings like `"4/5"`—even though `CitationService._parse_score()` already solved this cleanly.
 
 ### 2.6 Encapsulation still incomplete in the sync layer
-- **Files:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L409-L473), [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L151)
-- **Issues:**
-  - `refresh_citations()` still parses and writes frontmatter directly with `md_file.write_text`, bypassing `ObsidianService`.
-  - `create_or_update_literature_note()` mutates the caller's `paper_metadata["citekey"]` as a hidden side effect that `sync_service.py` implicitly relies on.
+- **File:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L409-L473)
+- **Issue:** `refresh_citations()` still parses and writes frontmatter directly with `md_file.write_text`, bypassing `ObsidianService`.
 
 ### 2.7 Contrasting snippets are re-fetched on every sync
 - **File:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L202-L206), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L350-L354)
