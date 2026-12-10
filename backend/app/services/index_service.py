@@ -422,7 +422,7 @@ class IndexService:
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._connect() as conn:
             conn.execute(
-                "UPDATE papers SET manual_bonus = ?, priority_score = ?, updated_at = ? WHERE citekey = ?",
+                "UPDATE papers SET manual_bonus = ?, priority_score = ?, has_obsidian_note = 1, updated_at = ? WHERE citekey = ?",
                 (manual_bonus, priority_score, now, citekey),
             )
 
@@ -430,7 +430,7 @@ class IndexService:
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._connect() as conn:
             conn.execute(
-                "UPDATE papers SET status = ?, updated_at = ? WHERE citekey = ?",
+                "UPDATE papers SET status = ?, has_obsidian_note = 1, updated_at = ? WHERE citekey = ?",
                 (status, now, citekey),
             )
 

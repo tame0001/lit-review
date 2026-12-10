@@ -3,7 +3,9 @@
 from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from ..dependencies import IndexDep, ObsidianDep, ZoteroDep
+from ..services.index_service import IndexService
 from ..services.llm_service import LLMService
+from ..services.obsidian_service import ObsidianService
 from ..models.schemas import (
     BonusUpdateRequest,
     BonusUpdateResponse,
@@ -108,6 +110,30 @@ def get_paper_note(
     return PaperDetailResponse(zotero_key=zotero_key, **note)
 
 
+def _ensure_note_exists(citekey: str, obs: ObsidianService, idx: IndexService) -> None:
+    """Materialize a minimal @citekey.md note from the SQLite index if none exists yet."""
+    if obs.note_exists(citekey):
+        return
+    indexed = idx.get_paper_by_citekey(citekey)
+    if not indexed:
+        raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")
+
+    obs.create_or_update_literature_note(
+        paper_metadata=indexed,
+        scite_metrics={
+            "supporting": 0,
+            "contrasting": 0,
+            "mentioning": 0,
+            "total": int(indexed.get("scite_total_citations", 0) or 0),
+        },
+        priority_scores={
+            "relevance_score": float(indexed.get("relevance_score", 0.0) or 0.0),
+            "priority_score": float(indexed.get("priority_score", 0.0) or 0.0),
+            "manual_bonus": float(indexed.get("manual_bonus", 0.0) or 0.0),
+        },
+    )
+
+
 @router.patch("/{citekey}/bonus")
 def update_manual_bonus(
     citekey: str,
@@ -115,38 +141,23 @@ def update_manual_bonus(
     obs: ObsidianDep,
     idx: IndexDep,
 ) -> BonusUpdateResponse:
-    """Adjust manual_bonus in an Obsidian note (or index) and recalculate priority_score."""
+    """Adjust manual_bonus in an Obsidian note (creating one if needed) and recalculate priority_score."""
     try:
+        _ensure_note_exists(citekey, obs, idx)
         result = obs.update_bonus(
             citekey, payload.manual_bonus, LLMService.calculate_priority_score
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    if result is not None:
-        idx.update_bonus(citekey, result["manual_bonus"], result["priority_score"])
-        return BonusUpdateResponse(
-            citekey=citekey,
-            manual_bonus=result["manual_bonus"],
-            priority_score=result["priority_score"],
-        )
-
-    indexed = idx.get_paper_by_citekey(citekey)
-    if not indexed:
+    if result is None:
         raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")
 
-    new_bonus = round(payload.manual_bonus, 1)
-    scores = LLMService.calculate_priority_score(
-        relevance_score=indexed.get("relevance_score", 0.0),
-        total_citations=indexed.get("scite_total_citations", 0),
-        year=indexed.get("year"),
-        manual_bonus=new_bonus,
-    )
-    idx.update_bonus(citekey, new_bonus, scores["priority_score"])
+    idx.update_bonus(citekey, result["manual_bonus"], result["priority_score"])
     return BonusUpdateResponse(
         citekey=citekey,
-        manual_bonus=new_bonus,
-        priority_score=scores["priority_score"],
+        manual_bonus=result["manual_bonus"],
+        priority_score=result["priority_score"],
     )
 
 
@@ -157,13 +168,14 @@ def update_paper_status(
     obs: ObsidianDep,
     idx: IndexDep,
 ) -> StatusUpdateResponse:
-    """Manually mark a paper as 'read' or 'unread' (persists across future syncs)."""
+    """Manually mark a paper as 'read' or 'unread' (creating a note if needed so it persists)."""
     try:
+        _ensure_note_exists(citekey, obs, idx)
         updated = obs.update_status(citekey, payload.status)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    if not updated and not idx.get_paper_by_citekey(citekey):
+    if not updated:
         raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")
 
     idx.update_status(citekey, payload.status)

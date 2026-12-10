@@ -9,17 +9,13 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Bug 1.1 (broken `get_pdf_annotations` unit test and repeated full-library localhost annotation fetches during batch sync / analysis) has been resolved and removed.
 >   - Bug 1.2 (29 Pyright type errors across `backend/`) has been resolved and removed (`uv run pyright` passes with 0 errors).
 >   - Bugs 1.3, 1.4, and 1.5 (plus the hidden `paper_metadata` mutation in 2.6): up-front citekey collision resolution, legacy-note ownership protection, deterministic SQLite/Obsidian parity, and Obsidian/Dropbox-safe `:` filename sanitization have been resolved and removed.
+>   - Bug 1.6 (bonus/status edits on papers without an Obsidian note lost on sync/rebuild) has been resolved and removed by materializing a minimal `@citekey.md` note on first edit.
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
 ---
 
 ## Phase 1: Backend Bugs, Performance, and Data Integrity
-
-### 1.6 Bonus and status set on papers *without* a note are lost on the next sync
-- **Files:** [papers.py](file:///home/tam/github/lit-review/backend/app/routers/papers.py#L111-L170), [index_service.py](file:///home/tam/github/lit-review/backend/app/services/index_service.py#L466-L482), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L140-L147)
-- **Issue:** For papers with no Obsidian note, `PATCH /bonus` and `PATCH /status` write **only to SQLite**. On the next sync of that paper (including the `skipped_unread` path) or an index rebuild, `build_summary_record(paper, None)` resets them to `manual_bonus=0` and `status="unread"`. The frontend shows bonus controls for every paper, so users can hit this easily.
-- **Fix direction:** Either create a minimal note on the first triage action, or store these overrides in a SQLite table that sync never overwrites.
 
 ### 1.7 Priority score: remaining drift and duplicated scoring logic
 - **Files:** [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L419-L460), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L123-L125), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L168-L200), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L436-L459), [llm_service.py](file:///home/tam/github/lit-review/backend/app/services/llm_service.py#L213-L246)

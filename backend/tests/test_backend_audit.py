@@ -503,6 +503,96 @@ class TestIndexAndRouters(unittest.TestCase):
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(resp2.json()["status"], "read")
 
+        note = self.obs.get_literature_note("alpha2024")
+        self.assertIsNotNone(note)
+        assert note is not None
+        self.assertEqual(note["metadata"]["zotero_key"], "P1")
+        self.assertEqual(note["metadata"]["manual_bonus"], 5.0)
+        self.assertEqual(note["metadata"]["status"], "read")
+        self.assertEqual(note["metadata"]["status_override"], "read")
+
+        row = self.idx.get_paper_by_citekey("alpha2024")
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertTrue(row["has_obsidian_note"])
+        self.assertEqual(row["manual_bonus"], 5.0)
+        self.assertEqual(row["status"], "read")
+
+    def test_triage_on_noteless_paper_persists_across_sync_analyze_and_rebuild(self):
+        self.client.patch("/api/papers/alpha2024/bonus", json={"manual_bonus": 10.0})
+        self.client.patch("/api/papers/alpha2024/status", json={"status": "read"})
+
+        paper_meta = {
+            "key": "P1",
+            "citekey": "alpha2024",
+            "title": "Alpha Paper",
+            "authors": ["Alice"],
+            "year": 2024,
+            "doi": None,
+            "abstract": "Alpha abstract.",
+            "tags": ["machine-learning"],
+            "collections": ["COL1"],
+        }
+        zot = MagicMock()
+        zot.get_paper_metadata.return_value = paper_meta
+        zot.get_pdf_annotations.return_value = []
+        zot.get_pdf_full_text.return_value = None
+        zot.get_read_papers.return_value = [paper_meta]
+        zot.get_collections.return_value = []
+
+        scite = MagicMock()
+        scite.get_tallies.return_value = {
+            "supporting": 0,
+            "contrasting": 0,
+            "mentioning": 0,
+            "total": 0,
+        }
+
+        sync = SyncService(
+            zotero_service=zot,
+            scite_service=scite,
+            obsidian_service=self.obs,
+            index_service=self.idx,
+            state_path=self.root / ".sync_state.json",
+        )
+
+        # 1. Incremental sync with 0 highlights (skipped_unread) must keep triage data
+        sync_res = sync.sync_paper("P1", force=False)
+        self.assertEqual(sync_res["status"], "skipped_unread")
+        row = self.idx.get_paper_by_citekey("alpha2024")
+        assert row is not None
+        self.assertEqual(row["manual_bonus"], 10.0)
+        self.assertEqual(row["status"], "read")
+
+        # 2. LLM analysis must preserve manual_bonus and status_override
+        mock_llm = MagicMock()
+        mock_llm.analyze_paper_content.return_value = {
+            "relevance_score": 40.0,
+            "matched_focus": "Topic",
+            "rationale": "Relevant",
+            "method_of_study": "Survey",
+            "key_findings": ["Finding"],
+            "limitations": [],
+        }
+        mock_llm.calculate_priority_score.side_effect = (
+            LLMService.calculate_priority_score
+        )
+        sync.analyze_paper(
+            "P1", llm=mock_llm, research_focuses=[{"title": "Topic"}], force=False
+        )
+        row = self.idx.get_paper_by_citekey("alpha2024")
+        assert row is not None
+        self.assertEqual(row["manual_bonus"], 10.0)
+        self.assertEqual(row["status"], "read")
+
+        # 3. Full SQLite rebuild from Zotero + Obsidian must preserve triage data
+        self.idx.rebuild_from_sources(zot, self.obs)
+        row = self.idx.get_paper_by_citekey("alpha2024")
+        assert row is not None
+        self.assertTrue(row["has_obsidian_note"])
+        self.assertEqual(row["manual_bonus"], 10.0)
+        self.assertEqual(row["status"], "read")
+
     def test_path_traversal_returns_400(self):
         resp = self.client.patch("/api/papers/..secret/status", json={"status": "read"})
         self.assertEqual(resp.status_code, 400)
