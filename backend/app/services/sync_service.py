@@ -16,16 +16,19 @@ Key Capabilities:
 """
 
 import json
-import math
 from pathlib import Path
-from typing import Any, cast
-import frontmatter
+from typing import Any
 from ..config import DATA_DIR, settings
 from .zotero_service import ZoteroService
 from .scite_service import SciteService
 from .obsidian_service import ObsidianService
 from .llm_service import LLMService
 from .index_service import IndexService
+from .scoring import (
+    calculate_priority_score,
+    parse_optional_year,
+    resolve_relevance_score,
+)
 
 
 class SyncService:
@@ -120,10 +123,6 @@ class SyncService:
     # -------------------------------------------------------------------------
     # Public Sync Methods
     # -------------------------------------------------------------------------
-    @staticmethod
-    def _citation_score(total_citations: int) -> float:
-        return min(35.0, round(11.5 * math.log10(max(0, total_citations) + 1), 1))
-
     def _upsert_paper_index(self, paper: dict[str, Any]) -> None:
         note = self.obs.get_literature_note(paper["citekey"])
         obs_meta = note.get("metadata") if note else None
@@ -180,31 +179,15 @@ class SyncService:
                 scite_metrics.get("total", scite_metrics.get("total_citations", 0)) or 0
             )
             old_total = int(existing_meta.get("scite_total_citations", 0) or 0)
-            old_priority = float(existing_meta.get("priority_score", 0.0) or 0.0)
             old_bonus = float(existing_meta.get("manual_bonus", 0.0) or 0.0)
-            if (
-                "relevance_score" in existing_meta
-                and existing_meta.get("relevance_score") is not None
-            ):
-                relevance_score = float(existing_meta["relevance_score"] or 0.0)
-            else:
-                base = LLMService.calculate_priority_score(
-                    0.0,
-                    total_citations=old_total,
-                    year=paper.get("year"),
-                    manual_bonus=0.0,
-                )
-                relevance_score = (
-                    max(
-                        0.0, round(old_priority - base["priority_score"] - old_bonus, 1)
-                    )
-                    if existing_meta.get("llm_analyzed")
-                    else 0.0
-                )
-            priority_scores = LLMService.calculate_priority_score(
+            year = parse_optional_year(paper.get("year"))
+            relevance_score = resolve_relevance_score(
+                existing_meta, total_citations=old_total, year=year
+            )
+            priority_scores = calculate_priority_score(
                 relevance_score=relevance_score,
                 total_citations=new_total,
-                year=paper.get("year"),
+                year=year,
                 manual_bonus=old_bonus,
             )
 
@@ -359,12 +342,12 @@ class SyncService:
             llm_insights = None
 
         manual_bonus = float(existing_meta.get("manual_bonus", 0.0) or 0.0)
-        priority_scores = llm.calculate_priority_score(
+        priority_scores = calculate_priority_score(
             relevance_score=relevance_score,
             total_citations=scite_metrics.get(
                 "total", scite_metrics.get("total_citations", 0)
             ),
-            year=paper.get("year"),
+            year=parse_optional_year(paper.get("year")),
             manual_bonus=manual_bonus,
         )
 
@@ -432,70 +415,31 @@ class SyncService:
 
     def refresh_citations(self) -> dict[str, Any]:
         """
-        Fetch fresh Scite.ai citation tallies for all existing Obsidian literature notes
-        and recalculate each note's `priority_score` + SQLite index without re-running the LLM.
+        Fetch fresh Scite.ai citation tallies for Obsidian literature notes (when a DOI exists)
+        and recalculate every note's `priority_score` (including recency) + SQLite index.
         """
-        if not self.obs.lit_dir.exists():
+        notes = self.obs.list_all_notes()
+        if not notes:
             return {"checked": 0, "updated": 0}
 
         checked = 0
         updated = 0
-        for md_file in sorted(self.obs.lit_dir.glob("@*.md")):
-            post = frontmatter.loads(
-                md_file.read_text(encoding="utf-8", errors="ignore")
-            )
-            meta = cast(dict[str, Any], post.metadata)
-            raw_doi = meta.get("doi")
+        for note in sorted(notes, key=lambda n: str(n["citekey"])):
+            citekey = str(note["citekey"])
+            raw_doi = note.get("doi")
             doi = str(raw_doi).strip() if raw_doi else None
-            citekey = str(meta.get("citekey") or md_file.stem.lstrip("@"))
-            if not doi:
+            tallies = self.scite.get_tallies(doi) if doi else None
+            if doi:
+                checked += 1
+
+            res = self.obs.update_citations_and_score(citekey, tallies=tallies)
+            if not res:
                 continue
 
-            checked += 1
-            tallies = self.scite.get_tallies(doi)
-            new_total = int(tallies.get("total", 0) or 0)
-            old_total = int(meta.get("scite_total_citations", 0) or 0)
-            old_priority = float(meta.get("priority_score", 0.0) or 0.0)
-            old_bonus = float(meta.get("manual_bonus", 0.0) or 0.0)
-            raw_year = meta.get("year")
-            year = (
-                int(raw_year)
-                if isinstance(raw_year, (int, str)) and str(raw_year).isdigit()
-                else None
-            )
-
-            if "relevance_score" in meta and meta.get("relevance_score") is not None:
-                relevance_score = float(meta["relevance_score"] or 0.0)
-            else:
-                base = LLMService.calculate_priority_score(
-                    0.0, total_citations=old_total, year=year, manual_bonus=0.0
+            if res["changed"]:
+                self.idx.update_citations(
+                    citekey, res["total_citations"], res["priority_score"]
                 )
-                relevance_score = (
-                    max(
-                        0.0, round(old_priority - base["priority_score"] - old_bonus, 1)
-                    )
-                    if meta.get("llm_analyzed")
-                    else 0.0
-                )
-
-            scores = LLMService.calculate_priority_score(
-                relevance_score=relevance_score,
-                total_citations=new_total,
-                year=year,
-                manual_bonus=old_bonus,
-            )
-            new_priority = scores["priority_score"]
-
-            post.metadata["relevance_score"] = relevance_score
-            post.metadata["scite_supporting"] = int(tallies.get("supporting", 0) or 0)
-            post.metadata["scite_contrasting"] = int(tallies.get("contrasting", 0) or 0)
-            post.metadata["scite_mentioning"] = int(tallies.get("mentioning", 0) or 0)
-            post.metadata["scite_total_citations"] = new_total
-            post.metadata["priority_score"] = new_priority
-            md_file.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
-
-            self.idx.update_citations(citekey, new_total, new_priority)
-            if new_total != old_total or new_priority != old_priority:
                 updated += 1
 
         return {"checked": checked, "updated": updated}

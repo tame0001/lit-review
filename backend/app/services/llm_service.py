@@ -24,14 +24,13 @@ Functionality / Feature List:
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-import math
 import re
 import threading
 import time
-from datetime import datetime
 from typing import Any, Callable
 import httpx2
 from ..config import settings
+from .scoring import calculate_priority_score as _calculate_priority_score
 
 
 class LLMService:
@@ -215,35 +214,19 @@ Return ONLY a valid JSON object with these exact keys:
         total_citations: int = 0,
         year: int | None = None,
         manual_bonus: float = 0.0,
+        reference_year: int | None = None,
     ) -> dict[str, float]:
         """
         Calculate total priority score (high-to-low ranking, no tiers):
         total = relevance (0-50) + citations (0-35) + recency (0-15) + manual_bonus
         """
-        citation_score = min(
-            35.0, round(11.5 * math.log10(max(0, total_citations) + 1), 1)
+        return _calculate_priority_score(
+            relevance_score=relevance_score,
+            total_citations=total_citations,
+            year=year,
+            manual_bonus=manual_bonus,
+            reference_year=reference_year,
         )
-
-        recency_score = 0.0
-        if year:
-            age = max(0, datetime.now().year - year)
-            if age <= 1:
-                recency_score = 15.0
-            elif age <= 3:
-                recency_score = 10.0
-            elif age <= 5:
-                recency_score = 5.0
-
-        total = round(
-            relevance_score + citation_score + recency_score + manual_bonus, 1
-        )
-        return {
-            "priority_score": total,
-            "relevance_score": relevance_score,
-            "citation_score": citation_score,
-            "recency_score": recency_score,
-            "manual_bonus": manual_bonus,
-        }
 
     @staticmethod
     def _prepare_paper_text(text: str, max_chars: int = 35_000) -> str:

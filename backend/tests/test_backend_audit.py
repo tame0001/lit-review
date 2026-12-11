@@ -1,3 +1,4 @@
+from datetime import date, datetime, timezone
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ from app.main import app
 from app.services.index_service import IndexService
 from app.services.llm_service import LLMService
 from app.services.obsidian_service import ObsidianService
+from app.services.scoring import calculate_priority_score, resolve_relevance_score
 from app.services.sync_service import SyncService
 from app.services.zotero_service import ZoteroService
 
@@ -432,15 +434,141 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
                 },
                 priority_scores=scores,
             )
-            updated = obs.update_bonus(
-                "doe2024", 5.0, LLMService.calculate_priority_score
-            )
+            updated = obs.update_bonus("doe2024", 5.0)
             self.assertIsNotNone(updated)
             assert updated is not None
             self.assertEqual(updated["manual_bonus"], 5.0)
             self.assertEqual(
                 updated["priority_score"], round(scores["priority_score"] + 5.0, 1)
             )
+
+    def test_resolve_relevance_score_uses_llm_analyzed_at_year(self):
+        # Paper from 2022 analyzed in 2024 had age=2 (recency=10.0) when scored,
+        # even if current year makes age > 3 (recency=5.0).
+        base_2024 = calculate_priority_score(
+            40.0, total_citations=9, year=2022, manual_bonus=5.0, reference_year=2024
+        )
+        for analyzed_at in ("2024-06-01", date(2024, 6, 1)):
+            legacy_meta = {
+                "llm_analyzed": True,
+                "llm_analyzed_at": analyzed_at,
+                "priority_score": base_2024["priority_score"],
+                "scite_total_citations": 9,
+                "year": 2022,
+                "manual_bonus": 5.0,
+            }
+            self.assertEqual(resolve_relevance_score(legacy_meta), 40.0)
+
+    def test_refresh_citations_delegates_to_obsidian_and_refreshes_nodoi_recency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            idx = IndexService(root / "index.db")
+            current_year = datetime.now(timezone.utc).year
+            old_year = current_year - 4  # recency_score == 5.0 now
+
+            # 1) Paper with DOI whose citation count increases (0 -> 99 => +23.0)
+            obs.create_or_update_literature_note(
+                {
+                    "key": "K1",
+                    "citekey": "withdoi2024",
+                    "title": "DOI Paper",
+                    "year": current_year,
+                    "doi": "10.1000/doi1",
+                },
+                scite_metrics={
+                    "supporting": 0,
+                    "contrasting": 0,
+                    "mentioning": 0,
+                    "total": 0,
+                },
+                llm_insights={
+                    "method_of_study": "RCT",
+                    "key_findings": ["F1"],
+                    "limitations": [],
+                },
+                priority_scores={
+                    "relevance_score": 40.0,
+                    "priority_score": 55.0,
+                    "manual_bonus": 0.0,
+                },
+            )
+            # 2) Paper without DOI whose stored priority_score has stale recency (15.0 instead of 5.0)
+            obs.create_or_update_literature_note(
+                {
+                    "key": "K2",
+                    "citekey": "nodoi_old",
+                    "title": "No DOI Paper",
+                    "year": old_year,
+                    "doi": None,
+                },
+                scite_metrics={
+                    "supporting": 0,
+                    "contrasting": 0,
+                    "mentioning": 0,
+                    "total": 0,
+                },
+                llm_insights={
+                    "method_of_study": "Survey",
+                    "key_findings": ["F2"],
+                    "limitations": [],
+                },
+                priority_scores={
+                    "relevance_score": 30.0,
+                    "priority_score": 45.0,
+                    "manual_bonus": 0.0,
+                },
+            )
+            idx.upsert_papers(
+                [
+                    {
+                        "key": "K1",
+                        "citekey": "withdoi2024",
+                        "title": "DOI Paper",
+                        "year": current_year,
+                        "doi": "10.1000/doi1",
+                        "has_obsidian_note": True,
+                        "relevance_score": 40.0,
+                        "priority_score": 55.0,
+                    },
+                    {
+                        "key": "K2",
+                        "citekey": "nodoi_old",
+                        "title": "No DOI Paper",
+                        "year": old_year,
+                        "doi": None,
+                        "has_obsidian_note": True,
+                        "relevance_score": 30.0,
+                        "priority_score": 45.0,
+                    },
+                ]
+            )
+
+            scite = MagicMock()
+            scite.get_tallies.return_value = {
+                "supporting": 10,
+                "contrasting": 0,
+                "mentioning": 89,
+                "total": 99,
+            }
+            sync = SyncService(
+                zotero_service=MagicMock(),
+                scite_service=scite,
+                obsidian_service=obs,
+                index_service=idx,
+                state_path=root / ".sync_state.json",
+            )
+            res = sync.refresh_citations()
+
+            self.assertEqual(res, {"checked": 1, "updated": 2})
+            scite.get_tallies.assert_called_once_with("10.1000/doi1")
+
+            doi_row = idx.get_paper_by_citekey("withdoi2024")
+            nodoi_row = idx.get_paper_by_citekey("nodoi_old")
+            assert doi_row is not None and nodoi_row is not None
+            self.assertEqual(doi_row["scite_total_citations"], 99)
+            self.assertEqual(doi_row["priority_score"], 78.0)
+            self.assertEqual(nodoi_row["priority_score"], 35.0)
 
 
 class TestIndexAndRouters(unittest.TestCase):

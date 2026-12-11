@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Backend Type Safety:** Resolve all 29 Pyright type errors across `SciteService`, `IndexService`, `ObsidianService`, `SyncService`, and backend unit tests (`uv run pyright` passes cleanly).
 - **Citekey Collisions & Safe Filenames:** Resolve citekeys up front via `ObsidianService.resolve_citekey()` with legacy-note ownership matching, deterministic SQLite/Obsidian rebuild parity, and `:` → `-` filename sanitization for Obsidian/Dropbox compatibility.
 - **Persistent Triage on Unsynced Papers:** Materialize a minimal `@citekey.md` note on the first `PATCH /bonus` or `PATCH /status` request so triage edits persist across syncs, LLM analysis, and index rebuilds.
+- **Centralized Priority Scoring:** Consolidate priority scoring and cross-year legacy `relevance_score` inference (anchored on `llm_analyzed_at`) into `scoring.py`, and encapsulate `refresh_citations()` frontmatter updates (including no-DOI recency refresh) inside `ObsidianService`.
 
 ---
 

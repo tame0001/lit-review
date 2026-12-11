@@ -4,7 +4,6 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from ..dependencies import IndexDep, ObsidianDep, ZoteroDep
 from ..services.index_service import IndexService
-from ..services.llm_service import LLMService
 from ..services.obsidian_service import ObsidianService
 from ..models.schemas import (
     BonusUpdateRequest,
@@ -144,9 +143,7 @@ def update_manual_bonus(
     """Adjust manual_bonus in an Obsidian note (creating one if needed) and recalculate priority_score."""
     try:
         _ensure_note_exists(citekey, obs, idx)
-        result = obs.update_bonus(
-            citekey, payload.manual_bonus, LLMService.calculate_priority_score
-        )
+        result = obs.update_bonus(citekey, payload.manual_bonus)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 

@@ -27,6 +27,11 @@ from typing import Any, cast
 import frontmatter
 from ..config import settings
 from .index_service import normalize_doi, normalize_title
+from .scoring import (
+    calculate_priority_score,
+    parse_optional_year,
+    resolve_relevance_score,
+)
 
 
 class ObsidianService:
@@ -463,7 +468,7 @@ class ObsidianService:
         }
 
     def update_bonus(
-        self, citekey: str, manual_bonus: float, score_fn: Any
+        self, citekey: str, manual_bonus: float
     ) -> dict[str, float] | None:
         """Update manual_bonus in an existing note and deterministically recompute priority_score."""
         file_path = self._resolve_note_path(citekey)
@@ -473,30 +478,13 @@ class ObsidianService:
         post = frontmatter.loads(file_path.read_text(errors="ignore"))
         meta = cast(dict[str, Any], post.metadata)
         new_bonus = round(manual_bonus, 1)
-        old_bonus = float(meta.get("manual_bonus", 0.0) or 0.0)
-        old_score = float(meta.get("priority_score", 0.0) or 0.0)
         total_citations = int(meta.get("scite_total_citations", 0) or 0)
-        raw_year = meta.get("year")
-        year = (
-            int(raw_year)
-            if isinstance(raw_year, (int, str)) and str(raw_year).isdigit()
-            else None
+        year = parse_optional_year(meta.get("year"))
+        relevance_score = resolve_relevance_score(
+            meta, total_citations=total_citations, year=year
         )
 
-        if "relevance_score" in meta and meta.get("relevance_score") is not None:
-            relevance_score = float(meta["relevance_score"] or 0.0)
-        else:
-            # Backwards-compatible inference for older notes without stored relevance_score
-            base = score_fn(
-                0.0, total_citations=total_citations, year=year, manual_bonus=0.0
-            )
-            relevance_score = (
-                max(0.0, round(old_score - base["priority_score"] - old_bonus, 1))
-                if meta.get("llm_analyzed")
-                else 0.0
-            )
-
-        scores = score_fn(
+        scores = calculate_priority_score(
             relevance_score=relevance_score,
             total_citations=total_citations,
             year=year,
@@ -507,6 +495,61 @@ class ObsidianService:
         post.metadata["priority_score"] = scores["priority_score"]
         file_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
         return {"manual_bonus": new_bonus, "priority_score": scores["priority_score"]}
+
+    def update_citations_and_score(
+        self, citekey: str, tallies: dict[str, int] | None = None
+    ) -> dict[str, Any] | None:
+        """
+        Recalculate priority_score (with optional refreshed Scite tallies) and persist
+        updated frontmatter only when values changed.
+        """
+        file_path = self._resolve_note_path(citekey)
+        if not file_path.exists():
+            return None
+
+        post = frontmatter.loads(file_path.read_text(errors="ignore"))
+        meta = cast(dict[str, Any], post.metadata)
+        old_total = int(meta.get("scite_total_citations", 0) or 0)
+        old_priority = float(meta.get("priority_score", 0.0) or 0.0)
+        old_bonus = float(meta.get("manual_bonus", 0.0) or 0.0)
+        year = parse_optional_year(meta.get("year"))
+        relevance_score = resolve_relevance_score(
+            meta, total_citations=old_total, year=year
+        )
+
+        new_total = (
+            int(tallies.get("total", 0) or 0) if tallies is not None else old_total
+        )
+        scores = calculate_priority_score(
+            relevance_score=relevance_score,
+            total_citations=new_total,
+            year=year,
+            manual_bonus=old_bonus,
+        )
+        new_priority = scores["priority_score"]
+        changed = (
+            new_total != old_total
+            or new_priority != old_priority
+            or meta.get("relevance_score") != relevance_score
+        )
+
+        if tallies is not None:
+            post.metadata["scite_supporting"] = int(tallies.get("supporting", 0) or 0)
+            post.metadata["scite_contrasting"] = int(tallies.get("contrasting", 0) or 0)
+            post.metadata["scite_mentioning"] = int(tallies.get("mentioning", 0) or 0)
+            post.metadata["scite_total_citations"] = new_total
+
+        if changed or tallies is not None:
+            post.metadata["relevance_score"] = relevance_score
+            post.metadata["priority_score"] = new_priority
+            file_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
+
+        return {
+            "citekey": citekey,
+            "total_citations": new_total,
+            "priority_score": new_priority,
+            "changed": new_total != old_total or new_priority != old_priority,
+        }
 
     def update_status(self, citekey: str, status: str) -> bool:
         """Update read/unread status and status_override in an existing note."""
@@ -534,6 +577,7 @@ class ObsidianService:
                         "citekey": post.metadata.get("citekey", p.stem.lstrip("@")),
                         "title": post.metadata.get("title", p.stem),
                         "year": post.metadata.get("year"),
+                        "doi": post.metadata.get("doi"),
                         "status": post.metadata.get("status", "unread"),
                         "scite_contrasting": post.metadata.get("scite_contrasting", 0),
                         "path": str(p),

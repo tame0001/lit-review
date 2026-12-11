@@ -10,22 +10,13 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Bug 1.2 (29 Pyright type errors across `backend/`) has been resolved and removed (`uv run pyright` passes with 0 errors).
 >   - Bugs 1.3, 1.4, and 1.5 (plus the hidden `paper_metadata` mutation in 2.6): up-front citekey collision resolution, legacy-note ownership protection, deterministic SQLite/Obsidian parity, and Obsidian/Dropbox-safe `:` filename sanitization have been resolved and removed.
 >   - Bug 1.6 (bonus/status edits on papers without an Obsidian note lost on sync/rebuild) has been resolved and removed by materializing a minimal `@citekey.md` note on first edit.
+>   - Bugs 1.7 and 2.6 (duplicated scoring/legacy inference, cross-year recency drift, and `refresh_citations()` bypassing `ObsidianService`) have been resolved and removed via `scoring.py` and `ObsidianService.update_citations_and_score()`.
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
 ---
 
 ## Phase 1: Backend Bugs, Performance, and Data Integrity
-
-### 1.7 Priority score: remaining drift and duplicated scoring logic
-- **Files:** [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L419-L460), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L123-L125), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L168-L200), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L436-L459), [llm_service.py](file:///home/tam/github/lit-review/backend/app/services/llm_service.py#L213-L246)
-- **Remaining issues:**
-  1. The "infer legacy `relevance_score`" fallback is copy-pasted in **3 places** (`ObsidianService.update_bonus`, `SyncService.sync_paper`, `SyncService.refresh_citations`).
-  2. The inference recomputes recency with the *current* year, so a note written last year infers the wrong relevance once its recency bucket changes.
-  3. Recency is only recomputed when a note is touched, so untouched papers keep stale scores and the ranking across papers drifts over time.
-  4. `SyncService._citation_score()` is dead code duplicating `LLMService.calculate_priority_score()`.
-  5. `ObsidianService.update_bonus(score_fn: Any)` takes the scoring function as an untyped callback, leaking scoring rules into the persistence layer.
-- **Fix direction:** Create one `scoring.py` module that owns the formula and legacy inference; persistence code should store components only.
 
 ### 1.8 🆕 `IndexService.lookup_paper()` misses arXiv papers stored via URL or `extra`
 - **Files:** [index_service.py](file:///home/tam/github/lit-review/backend/app/services/index_service.py#L287-L346), [zotero_service.py](file:///home/tam/github/lit-review/backend/app/services/zotero_service.py#L280-L306)
@@ -89,10 +80,6 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
   - Rate-limit retries (`attempt < 2`, `time.sleep(20.0)`) exist now for HTTP 429 and HTTP 400 `"rate limit"`, but there is still no retry on transient timeouts or 5xx errors, and no jitter/backoff (10 parallel workers waking simultaneously after 20s create a thundering herd).
   - The `\{.*\}` fallback regex (`L133`) is greedy and can span multiple JSON-like blocks.
   - `score_paper_relevance` (`L205`) and `analyze_paper_content` (`L332`) still call raw `int(result.get("rating", 0))`, which fails on strings like `"4/5"`—even though `CitationService._parse_score()` already solved this cleanly.
-
-### 2.6 Encapsulation still incomplete in the sync layer
-- **File:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L409-L473)
-- **Issue:** `refresh_citations()` still parses and writes frontmatter directly with `md_file.write_text`, bypassing `ObsidianService`.
 
 ### 2.7 Contrasting snippets are re-fetched on every sync
 - **File:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L202-L206), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L350-L354)
@@ -180,7 +167,8 @@ Use this checklist to go through every active project file one at a time, confir
 - [ ] [services/zotero_service.py](file:///home/tam/github/lit-review/backend/app/services/zotero_service.py): local/cloud dispatch, pagination, citekeys, PDF text, annotations (Invariant #5).
 - [ ] [services/scite_service.py](file:///home/tam/github/lit-review/backend/app/services/scite_service.py): tallies and snippets (DOI not URL-encoded; failures swallowed into zeros).
 - [ ] [services/obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py): note generation, personal-note preservation, update helpers.
-- [ ] [services/llm_service.py](file:///home/tam/github/lit-review/backend/app/services/llm_service.py): client, rate-limit retry, prompts, scoring formula, `run_parallel`.
+- [ ] [services/llm_service.py](file:///home/tam/github/lit-review/backend/app/services/llm_service.py): client, rate-limit retry, prompts, `run_parallel`.
+- [ ] [services/scoring.py](file:///home/tam/github/lit-review/backend/app/services/scoring.py): priority scoring formula and legacy relevance inference.
 - [ ] [services/index_service.py](file:///home/tam/github/lit-review/backend/app/services/index_service.py): schema/migrations, `lookup_paper()` normalizers, upserts, rebuild.
 - [ ] [services/sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py): delta sync, analyze, citation refresh.
 - [ ] [services/citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py): Stage 1 screening cards/batching/waves, Stage 2 full-text verification and quote extraction.
