@@ -11,17 +11,13 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Bugs 1.3, 1.4, and 1.5 (plus the hidden `paper_metadata` mutation in 2.6): up-front citekey collision resolution, legacy-note ownership protection, deterministic SQLite/Obsidian parity, and Obsidian/Dropbox-safe `:` filename sanitization have been resolved and removed.
 >   - Bug 1.6 (bonus/status edits on papers without an Obsidian note lost on sync/rebuild) has been resolved and removed by materializing a minimal `@citekey.md` note on first edit.
 >   - Bugs 1.7 and 2.6 (duplicated scoring/legacy inference, cross-year recency drift, and `refresh_citations()` bypassing `ObsidianService`) have been resolved and removed via `scoring.py` and `ObsidianService.update_citations_and_score()`.
+>   - Bug 1.8 (`IndexService.lookup_paper()` missing arXiv IDs in `url`/`archiveID`/`extra`) has been resolved and removed with `arxiv_id_normalized` indexing, automatic backfill, and lookup/normalizer tests.
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
 ---
 
 ## Phase 1: Backend Bugs, Performance, and Data Integrity
-
-### 1.8 🆕 `IndexService.lookup_paper()` misses arXiv papers stored via URL or `extra`
-- **Files:** [index_service.py](file:///home/tam/github/lit-review/backend/app/services/index_service.py#L287-L346), [zotero_service.py](file:///home/tam/github/lit-review/backend/app/services/zotero_service.py#L280-L306)
-- **Issue:** `lookup_paper(arxiv_id=...)` only queries `doi_normalized = "10.48550/arxiv.{id}"`. Zotero items saved from arXiv often store the arXiv link in `url` (which isn't stored in the SQLite `papers` table) or `arXiv:...` in `extra` without a `10.48550/arXiv.*` DOI, so those papers are missed. There are also no unit tests for `lookup_paper`, `ping_papers`, or the DOI/arXiv/title normalizers.
-- **Fix direction:** Store `url` or a derived `arxiv_id_normalized` column in SQLite (populated from DOI, `url`, or `extra`), and add unit tests for `lookup_paper` and normalizers.
 
 ### 1.9 🆕 `CitationService._parse_note_sections()` drops personal notes under `## ` subheadings
 - **File:** [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L61-L121)
@@ -145,9 +141,14 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
   - Only `app.spec.ts` exists (2 smoke tests); `ReadingQueue`, `PaperDetail`, `ResearchFocuses`, and `CitationFinder` have no unit tests.
   - Production `ng build` requires network access for Google Fonts inlining, so it fails offline (the development build succeeds).
 
-### 3.9 Backend test suite touches the real system keyring & misses sync/lookup coverage
+### 3.9 Backend test suite touches the real system keyring & misses sync coverage
 - **Files:** [test_backend_audit.py](file:///home/tam/github/lit-review/backend/tests/test_backend_audit.py#L152), [test_citation_service.py](file:///home/tam/github/lit-review/backend/tests/test_citation_service.py)
-- **Issue:** `LLMService(api_key=None)` in `test_backend_audit.py:152` falls back to `settings.genai_api_key`, reading the **real** system keyring during tests. `test_citation_service.py` has solid coverage for Stage 1, Stage 2, and the citations router, but `sync_paper`, `analyze_paper`, `lookup_paper`, and the citekey collision path (1.3) still have no tests.
+- **Issue:** `LLMService(api_key=None)` in `test_backend_audit.py` falls back to `settings.genai_api_key`, reading the **real** system keyring during tests. `test_citation_service.py` has solid coverage for Stage 1, Stage 2, and the citations router, and `test_backend_audit.py` now covers `lookup_paper` and the citekey collision path, but `sync_paper`/`analyze_paper` happy-path coverage (non-collision) is still thin.
+
+### 3.10 🆕 Chrome extension does not detect papers on IEEE Xplore
+- **Files:** [extension/content/extractor.js](file:///home/tam/github/lit-review/extension/content/extractor.js), [extension/shared/extract-utils.js](file:///home/tam/github/lit-review/extension/shared/extract-utils.js)
+- **Issue:** IEEE Xplore (`ieeexplore.ieee.org/document/<id>`) is an Angular SPA whose URLs do not contain a DOI, and metadata is often absent at initial script injection (`document_idle`) or embedded in `xplGlobal.document.metadata` rather than static `citation_*` meta tags or JSON-LD `ScholarlyArticle`. As a result, `isAcademicPaper` evaluates to `false` on IEEE paper pages.
+- **Fix direction:** Recognize `ieeexplore.ieee.org/(abstract/)?document/\d+` in `extractFromUrl()`, extract DOI/title from IEEE metadata (`xplGlobal.document.metadata` or delayed/MutationObserver meta extraction), and verify against live IEEE Xplore pages.
 
 ---
 

@@ -293,6 +293,8 @@ class ZoteroService:
             "date": data.get("date"),
             "doi": data.get("DOI"),
             "url": data.get("url"),
+            "archive_id": data.get("archiveID"),
+            "extra": data.get("extra"),
             "item_type": data.get("itemType"),
             "publication": data.get("publicationTitle"),
             "abstract": data.get("abstractNote"),

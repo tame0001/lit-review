@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,7 +15,13 @@ from app.dependencies import (
     get_zotero_service,
 )
 from app.main import app
-from app.services.index_service import IndexService
+from app.services.index_service import (
+    IndexService,
+    extract_arxiv_id_from_text,
+    normalize_arxiv_id,
+    normalize_doi,
+    normalize_title,
+)
 from app.services.llm_service import LLMService
 from app.services.obsidian_service import ObsidianService
 from app.services.scoring import calculate_priority_score, resolve_relevance_score
@@ -724,3 +731,148 @@ class TestIndexAndRouters(unittest.TestCase):
     def test_path_traversal_returns_400(self):
         resp = self.client.patch("/api/papers/..secret/status", json={"status": "read"})
         self.assertEqual(resp.status_code, 400)
+
+    def test_normalizers_doi_arxiv_and_title(self):
+        self.assertEqual(
+            normalize_doi("https://dx.doi.org/10.1109/CVPR.2024.0001."),
+            "10.1109/cvpr.2024.0001",
+        )
+        self.assertEqual(
+            normalize_doi("doi: 10.48550/arXiv.2401.12345v2"),
+            "10.48550/arxiv.2401.12345v2",
+        )
+        self.assertIsNone(normalize_doi("not-a-doi"))
+
+        self.assertEqual(
+            normalize_arxiv_id("https://arxiv.org/pdf/2401.12345v3.pdf"),
+            "2401.12345",
+        )
+        self.assertEqual(normalize_arxiv_id("arXiv:hep-th/9901001v1"), "hep-th/9901001")
+        self.assertEqual(
+            extract_arxiv_id_from_text("10.48550/arXiv.2305.00001v2"),
+            "2305.00001",
+        )
+        self.assertEqual(
+            extract_arxiv_id_from_text("See https://arxiv.org/abs/2305.00002v1"),
+            "2305.00002",
+        )
+        self.assertEqual(
+            normalize_title("  Deep Learning: A Survey (2024)! "),
+            "deep learning a survey 2024",
+        )
+
+    def test_lookup_paper_finds_arxiv_via_doi_url_archive_id_and_extra(self):
+        self.idx.upsert_papers(
+            [
+                {
+                    "key": "A1",
+                    "citekey": "arxiv_doi",
+                    "title": "Paper via ArXiv DOI",
+                    "doi": "10.48550/arXiv.2401.00001",
+                },
+                {
+                    "key": "A2",
+                    "citekey": "arxiv_url",
+                    "title": "Paper via ArXiv URL",
+                    "doi": "10.1109/CONF.2024.12345",
+                    "url": "https://arxiv.org/abs/2401.00002v2",
+                },
+                {
+                    "key": "A3",
+                    "citekey": "arxiv_archive",
+                    "title": "Paper via Archive ID",
+                    "archive_id": "arXiv:2401.00003",
+                },
+                {
+                    "key": "A4",
+                    "citekey": "arxiv_extra",
+                    "title": "Paper via Extra Field",
+                    "extra": "arXiv:2401.00004 [cs.CV]\nCitation Key: arxiv_extra",
+                },
+            ]
+        )
+
+        for idx_num, expected_ck in (
+            ("2401.00001", "arxiv_doi"),
+            ("2401.00002", "arxiv_url"),
+            ("2401.00003", "arxiv_archive"),
+            ("2401.00004", "arxiv_extra"),
+        ):
+            res = self.idx.lookup_paper(arxiv_id=idx_num)
+            self.assertTrue(res["found"])
+            self.assertEqual(res["match_type"], "arxiv")
+            self.assertEqual(res["paper"]["citekey"], expected_ck)
+
+        # Router checks: /ping and /lookup via pasted URL, DOI, and title
+        ping = self.client.get("/api/papers/ping")
+        self.assertEqual(ping.status_code, 200)
+        self.assertEqual(ping.json()["paper_count"], 5)
+
+        by_url = self.client.post(
+            "/api/papers/lookup",
+            json={"query": "https://arxiv.org/pdf/2401.00002v3.pdf"},
+        )
+        self.assertEqual(by_url.status_code, 200)
+        self.assertEqual(by_url.json()["match_type"], "arxiv")
+        self.assertEqual(by_url.json()["paper"]["citekey"], "arxiv_url")
+
+        by_doi = self.client.post(
+            "/api/papers/lookup",
+            json={"doi": "https://doi.org/10.1109/conf.2024.12345"},
+        )
+        self.assertEqual(by_doi.status_code, 200)
+        self.assertEqual(by_doi.json()["match_type"], "doi")
+        self.assertEqual(by_doi.json()["paper"]["citekey"], "arxiv_url")
+
+        by_title = self.client.post(
+            "/api/papers/lookup",
+            json={"title": "Paper via Extra Field!"},
+        )
+        self.assertEqual(by_title.status_code, 200)
+        self.assertEqual(by_title.json()["match_type"], "title")
+        self.assertEqual(by_title.json()["paper"]["citekey"], "arxiv_extra")
+
+    def test_index_migration_backfills_arxiv_id_normalized(self):
+        legacy_db = self.root / "legacy.db"
+        with sqlite3.connect(legacy_db) as conn:
+            conn.execute(
+                """
+                CREATE TABLE papers (
+                    key TEXT PRIMARY KEY,
+                    version INTEGER,
+                    citekey TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    authors_json TEXT NOT NULL DEFAULT '[]',
+                    author_short TEXT,
+                    year INTEGER,
+                    doi TEXT,
+                    doi_normalized TEXT,
+                    publication TEXT,
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    collections_json TEXT NOT NULL DEFAULT '[]',
+                    has_obsidian_note INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'unread',
+                    relevance_score REAL NOT NULL DEFAULT 0.0,
+                    priority_score REAL NOT NULL DEFAULT 0.0,
+                    manual_bonus REAL NOT NULL DEFAULT 0.0,
+                    llm_analyzed INTEGER NOT NULL DEFAULT 0,
+                    llm_analyzed_at TEXT,
+                    llm_source TEXT NOT NULL DEFAULT 'neither',
+                    scite_total_citations INTEGER NOT NULL DEFAULT 0,
+                    title_normalized TEXT,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO papers (key, citekey, title, doi, doi_normalized, title_normalized, updated_at)
+                VALUES ('L1', 'legacy2024', 'Legacy ArXiv Paper', '10.48550/arXiv.2401.12345', '10.48550/arxiv.2401.12345', 'legacy arxiv paper', '2026-01-01T00:00:00+00:00')
+                """
+            )
+
+        migrated = IndexService(legacy_db)
+        res = migrated.lookup_paper(arxiv_id="2401.12345")
+        self.assertTrue(res["found"])
+        self.assertEqual(res["match_type"], "arxiv")
+        self.assertEqual(res["paper"]["citekey"], "legacy2024")

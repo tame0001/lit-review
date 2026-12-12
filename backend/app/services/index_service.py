@@ -27,6 +27,7 @@ _ARXIV_URL_PREFIX_RE = re.compile(
 )
 _ARXIV_PREFIX_RE = re.compile(r"^arxiv:\s*", re.IGNORECASE)
 _ARXIV_IN_TEXT_RE = re.compile(r"arxiv:\s*([^\s,;]+)", re.IGNORECASE)
+_ARXIV_DOI_RE = re.compile(r"10\.48550/arxiv\.([^\s/?#\"'<>]+)", re.IGNORECASE)
 _ARXIV_VERSION_RE = re.compile(r"v\d+$", re.IGNORECASE)
 _ARXIV_NEW_RE = re.compile(r"^\d{4}\.\d{4,5}$")
 _ARXIV_OLD_RE = re.compile(r"^[a-z-]+(?:\.[a-z-]+)?/\d{7}$")
@@ -67,13 +68,33 @@ def normalize_arxiv_id(raw: str | None) -> str | None:
 
 
 def extract_arxiv_id_from_text(text: str) -> str | None:
-    """Extract and normalize an arXiv ID from a URL, `arXiv:...` string, or bare ID."""
-    match = _ARXIV_URL_RE.search(text) or _ARXIV_IN_TEXT_RE.search(text)
+    """Extract and normalize an arXiv ID from a URL, `10.48550/arXiv.*` DOI, `arXiv:...` string, or bare ID."""
+    match = (
+        _ARXIV_URL_RE.search(text)
+        or _ARXIV_DOI_RE.search(text)
+        or _ARXIV_IN_TEXT_RE.search(text)
+    )
     if match:
         normalized = normalize_arxiv_id(match.group(1))
         if normalized:
             return normalized
     return normalize_arxiv_id(text)
+
+
+def extract_arxiv_id_from_paper(paper: dict[str, Any]) -> str | None:
+    """Extract a normalized arXiv ID from a paper's metadata fields (DOI, URL, archive_id, extra)."""
+    for candidate in (
+        paper.get("arxiv_id"),
+        paper.get("archive_id"),
+        paper.get("doi"),
+        paper.get("url"),
+        paper.get("extra"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            extracted = extract_arxiv_id_from_text(candidate)
+            if extracted:
+                return extracted
+    return None
 
 
 def normalize_title(raw: str | None) -> str | None:
@@ -110,6 +131,7 @@ class IndexService:
                     year INTEGER,
                     doi TEXT,
                     doi_normalized TEXT,
+                    arxiv_id_normalized TEXT,
                     publication TEXT,
                     tags_json TEXT NOT NULL DEFAULT '[]',
                     collections_json TEXT NOT NULL DEFAULT '[]',
@@ -147,11 +169,16 @@ class IndexService:
             if "doi_normalized" not in cols:
                 conn.execute("ALTER TABLE papers ADD COLUMN doi_normalized TEXT;")
                 added_norm_cols = True
+            if "arxiv_id_normalized" not in cols:
+                conn.execute("ALTER TABLE papers ADD COLUMN arxiv_id_normalized TEXT;")
             if "title_normalized" not in cols:
                 conn.execute("ALTER TABLE papers ADD COLUMN title_normalized TEXT;")
                 added_norm_cols = True
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_papers_doi_norm ON papers(doi_normalized);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_papers_arxiv_norm ON papers(arxiv_id_normalized);"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_papers_title_norm ON papers(title_normalized);"
@@ -172,6 +199,18 @@ class IndexService:
                 conn.executemany(
                     "UPDATE papers SET doi_normalized = ?, title_normalized = ? WHERE key = ?",
                     updates,
+                )
+            arxiv_backfill = conn.execute(
+                "SELECT key, doi_normalized FROM papers WHERE arxiv_id_normalized IS NULL AND doi_normalized LIKE '10.48550/arxiv.%'"
+            ).fetchall()
+            if arxiv_backfill:
+                arxiv_updates = [
+                    (extract_arxiv_id_from_text(r["doi_normalized"]), r["key"])
+                    for r in arxiv_backfill
+                ]
+                conn.executemany(
+                    "UPDATE papers SET arxiv_id_normalized = ? WHERE key = ?",
+                    arxiv_updates,
                 )
             conn.execute(
                 """
@@ -321,8 +360,8 @@ class IndexService:
             if norm_arxiv:
                 arxiv_doi = f"10.48550/arxiv.{norm_arxiv}"
                 row = conn.execute(
-                    "SELECT * FROM papers WHERE doi_normalized = ? LIMIT 1",
-                    (arxiv_doi,),
+                    "SELECT * FROM papers WHERE arxiv_id_normalized = ? OR doi_normalized = ? LIMIT 1",
+                    (norm_arxiv, arxiv_doi),
                 ).fetchone()
                 if row:
                     return {
@@ -360,6 +399,7 @@ class IndexService:
                 p.get("year"),
                 p.get("doi"),
                 normalize_doi(p.get("doi")),
+                extract_arxiv_id_from_paper(p),
                 p.get("publication"),
                 json.dumps(p.get("tags", [])),
                 json.dumps(p.get("collections", [])),
@@ -382,10 +422,10 @@ class IndexService:
                 """
                 INSERT INTO papers (
                     key, version, citekey, title, authors_json, author_short, year, doi, doi_normalized,
-                    publication, tags_json, collections_json, has_obsidian_note, status,
+                    arxiv_id_normalized, publication, tags_json, collections_json, has_obsidian_note, status,
                     relevance_score, priority_score, manual_bonus, llm_analyzed, llm_analyzed_at, llm_source,
                     scite_total_citations, title_normalized, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET
                     version = excluded.version,
                     citekey = excluded.citekey,
@@ -395,6 +435,7 @@ class IndexService:
                     year = excluded.year,
                     doi = excluded.doi,
                     doi_normalized = excluded.doi_normalized,
+                    arxiv_id_normalized = excluded.arxiv_id_normalized,
                     publication = excluded.publication,
                     tags_json = excluded.tags_json,
                     collections_json = excluded.collections_json,
