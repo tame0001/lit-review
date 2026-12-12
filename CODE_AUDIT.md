@@ -12,26 +12,15 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Bug 1.6 (bonus/status edits on papers without an Obsidian note lost on sync/rebuild) has been resolved and removed by materializing a minimal `@citekey.md` note on first edit.
 >   - Bugs 1.7 and 2.6 (duplicated scoring/legacy inference, cross-year recency drift, and `refresh_citations()` bypassing `ObsidianService`) have been resolved and removed via `scoring.py` and `ObsidianService.update_citations_and_score()`.
 >   - Bug 1.8 (`IndexService.lookup_paper()` missing arXiv IDs in `url`/`archiveID`/`extra`) has been resolved and removed with `arxiv_id_normalized` indexing, automatic backfill, and lookup/normalizer tests.
+>   - Bug 1.9 (`CitationService._parse_note_sections()` dropping personal notes under `## ` subheadings) has been resolved and removed.
+>   - Bug 1.10 (unverified Zotero `itemType` negation syntax & unfiltered `analyze_library()`) has been resolved and removed by switching `get_read_papers()` to `/items/top` (and collection `/items/top`) without `itemType` negation (verified against live Zotero Local API), forwarding `tag` in local collection queries, and routing `analyze_library()` through `get_read_papers(limit=10000)`.
+>   - Bug 1.11 (sync never handling Zotero deletions) has been resolved and removed via active top-level key reconciliation (`items/top?format=versions`) in both `SyncService.sync_all_changes()` and `IndexService.rebuild_from_sources()`, pruning trashed/deleted Zotero items from SQLite without deleting Obsidian notes on disk.
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
 ---
 
 ## Phase 1: Backend Bugs, Performance, and Data Integrity
-
-### 1.9 🆕 `CitationService._parse_note_sections()` drops personal notes under `## ` subheadings
-- **File:** [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L61-L121)
-- **Issue:** While parsing an Obsidian note, any line starting with `## ` switches `current_heading`. Since `## 📝 My Personal Reading Notes` is always the final section, if a user writes a `## ` heading inside their personal notes, everything after it is excluded from `personal_notes` during both Stage 1 screening and Stage 2 verification.
-- **Fix direction:** Once `ObsidianService.PERSONAL_NOTES_HEADER` is encountered, treat all remaining lines in the file as `personal_notes`.
-
-### 1.10 Unverified Zotero `itemType` negation syntax & unfiltered `analyze_library()`
-- **Files:** [zotero_service.py](file:///home/tam/github/lit-review/backend/app/services/zotero_service.py#L417-L441), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L392-L397)
-- **Issue:** `get_read_papers()` passes `"itemType": "-attachment -note -annotation"`, which is unverified against Zotero's Web/Local API syntax (the Python post-filter masks wasted bandwidth if ignored). `analyze_library()` calls `self.zot._get_items_raw()` with no `itemType` filter at all, pulling every attachment/annotation/note in the library.
-- **Fix direction:** Verify against Zotero API docs or a live request, and consider `/items/top` for both methods.
-
-### 1.11 Sync never handles Zotero deletions
-- **Files:** [zotero_service.py](file:///home/tam/github/lit-review/backend/app/services/zotero_service.py#L357-L415), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L225-L251)
-- **Issue:** Delta sync uses `?since=` for items but never queries `/deleted?since=`. Papers deleted or trashed in Zotero stay in the SQLite index (and the Reading Queue / Citation Finder) forever until the DB is wiped.
 
 ### 1.12 Non-atomic writes to the Dropbox-backed vault and state files
 - **Files:** [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L399), [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L459), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L61-L62), [config.py](file:///home/tam/github/lit-review/backend/app/config.py#L48-L56)

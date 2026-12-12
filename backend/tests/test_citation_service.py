@@ -80,6 +80,38 @@ class TestCitationServiceStage1(unittest.TestCase):
         self.assertNotIn("[USER NOTES & HIGHLIGHTS", card["card_text"])
         self.assertIn("Abstract:\nPure abstract paper.", card["card_text"])
 
+    def test_parse_note_sections_preserves_subheadings_in_personal_notes(self):
+        body = """
+> [!ABSTRACT]
+> Abstract text.
+
+## 💡 Key Findings
+*No key finding highlights recorded.*
+
+## 📝 My Personal Reading Notes
+Initial note before subheading.
+
+## Meeting Notes
+Discussed limitation with baseline.
+
+## Follow-up Ideas
+Test on synthetic dataset.
+"""
+        parsed = CitationService._parse_note_sections(body)
+        self.assertIn("Initial note before subheading.", parsed["personal_notes"])
+        self.assertIn("## Meeting Notes", parsed["personal_notes"])
+        self.assertIn("Discussed limitation with baseline.", parsed["personal_notes"])
+        self.assertIn("## Follow-up Ideas", parsed["personal_notes"])
+        self.assertIn("Test on synthetic dataset.", parsed["personal_notes"])
+
+        card = CitationService._build_paper_card(
+            {"key": "K2", "citekey": "subhead2024", "title": "Paper", "year": 2024},
+            body,
+        )
+        self.assertTrue(card["has_notes"])
+        self.assertIn("## Meeting Notes", card["card_text"])
+        self.assertIn("Test on synthetic dataset.", card["card_text"])
+
     def test_build_paper_card_prioritizes_notes_and_uses_llm_summary_over_abstract(
         self,
     ):

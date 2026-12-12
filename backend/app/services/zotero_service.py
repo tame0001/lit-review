@@ -131,7 +131,9 @@ class ZoteroService:
 
         return results
 
-    def _get_items_raw(self, **kwargs) -> list[dict[str, Any]]:
+    def _get_items_raw(
+        self, top_only: bool = False, **kwargs: Any
+    ) -> list[dict[str, Any]]:
         """Fetch items using local API if available, else cloud."""
         requested_limit = int(kwargs.get("limit", 10000))
         if self.is_local_available:
@@ -141,8 +143,9 @@ class ZoteroService:
                     params["itemType"] = kwargs["itemType"]
                 if "tag" in kwargs:
                     params["tag"] = kwargs["tag"]
+                endpoint = "items/top" if top_only else "items"
                 return self._local_get_paginated(
-                    "items", params, max_items=requested_limit
+                    endpoint, params, max_items=requested_limit
                 )
             except Exception as e:
                 print(f"Local query failed ({e}); falling back to cloud.")
@@ -152,15 +155,14 @@ class ZoteroService:
             raise RuntimeError(
                 "Cloud client unavailable: Zotero credentials missing in keyring."
             )
+        fetch = self.cloud_client.top if top_only else self.cloud_client.items
         if requested_limit > 100:
             cloud_kwargs = {k: v for k, v in kwargs.items() if k != "limit"}
-            return self.cloud_client.everything(
-                self.cloud_client.items(**cloud_kwargs)
-            )[:requested_limit]
-        return self.cloud_client.items(**kwargs)
+            return self.cloud_client.everything(fetch(**cloud_kwargs))[:requested_limit]
+        return fetch(**kwargs)
 
     def _get_collection_items_raw(
-        self, collection_key: str, **kwargs
+        self, collection_key: str, top_only: bool = False, **kwargs: Any
     ) -> list[dict[str, Any]]:
         """Fetch collection items using local API if available, else cloud."""
         requested_limit = int(kwargs.get("limit", 10000))
@@ -169,8 +171,15 @@ class ZoteroService:
                 params: dict[str, Any] = {}
                 if "itemType" in kwargs:
                     params["itemType"] = kwargs["itemType"]
+                if "tag" in kwargs:
+                    params["tag"] = kwargs["tag"]
+                endpoint = (
+                    f"collections/{collection_key}/items/top"
+                    if top_only
+                    else f"collections/{collection_key}/items"
+                )
                 return self._local_get_paginated(
-                    f"collections/{collection_key}/items",
+                    endpoint,
                     params,
                     max_items=requested_limit,
                 )
@@ -181,12 +190,17 @@ class ZoteroService:
             raise RuntimeError(
                 "Cloud client unavailable: Zotero credentials missing in keyring."
             )
+        fetch = (
+            self.cloud_client.collection_items_top
+            if top_only
+            else self.cloud_client.collection_items
+        )
         if requested_limit > 100:
             cloud_kwargs = {k: v for k, v in kwargs.items() if k != "limit"}
-            return self.cloud_client.everything(
-                self.cloud_client.collection_items(collection_key, **cloud_kwargs)
-            )[:requested_limit]
-        return self.cloud_client.collection_items(collection_key, **kwargs)
+            return self.cloud_client.everything(fetch(collection_key, **cloud_kwargs))[
+                :requested_limit
+            ]
+        return fetch(collection_key, **kwargs)
 
     def _get_children_raw(self, item_key: str) -> list[dict[str, Any]]:
         """Fetch child items (attachments, notes, annotations)."""
@@ -423,17 +437,19 @@ class ZoteroService:
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         """Retrieve primary paper items (excluding standalone attachments/notes)."""
-        kwargs = {
-            "limit": limit,
-            "itemType": "-attachment -note -annotation",
-        }
+        # `/items/top` excludes child attachments, notes, and annotations without
+        # triggering Zotero Local API's broken `itemType` OR-negation filter; the
+        # Python filter below drops any standalone top-level attachments/notes.
+        kwargs: dict[str, Any] = {"limit": limit}
         if tag:
             kwargs["tag"] = tag
 
         if collection_key:
-            raw_items = self._get_collection_items_raw(collection_key, **kwargs)
+            raw_items = self._get_collection_items_raw(
+                collection_key, top_only=True, **kwargs
+            )
         else:
-            raw_items = self._get_items_raw(**kwargs)
+            raw_items = self._get_items_raw(top_only=True, **kwargs)
 
         excluded_types = {"attachment", "note", "annotation"}
         return [
@@ -441,6 +457,35 @@ class ZoteroService:
             for item in raw_items
             if item.get("data", {}).get("itemType") not in excluded_types
         ]
+
+    def get_top_item_keys(self) -> set[str]:
+        """
+        Return keys of all currently active (non-trashed) top-level Zotero items.
+        Uses `items/top?format=versions`, which returns a `{key: version}` dict
+        in a single unpaginated response on both Local and Cloud APIs.
+        """
+        if self.is_local_available:
+            try:
+                versions = self._local_get("items/top", params={"format": "versions"})
+                if not isinstance(versions, dict):
+                    raise ValueError(
+                        f"Unexpected Zotero local versions payload: {type(versions).__name__}"
+                    )
+                return {str(k) for k in versions.keys()}
+            except Exception as e:
+                print(f"Local top-key fetch failed ({e}); falling back to cloud.")
+                self.refresh_connection_status()
+
+        if not self.cloud_client:
+            raise RuntimeError(
+                "Cloud client unavailable: Zotero credentials missing in keyring."
+            )
+        versions = self.cloud_client.top(format="versions")
+        if not isinstance(versions, dict):
+            raise ValueError(
+                f"Unexpected Zotero cloud versions payload: {type(versions).__name__}"
+            )
+        return {str(k) for k in versions.keys()}
 
     # -------------------------------------------------------------------------
     # Feature 3: PDF Highlights, Annotations & Full-Text Extraction

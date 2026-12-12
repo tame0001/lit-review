@@ -178,6 +178,7 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
             }
             zot.get_pdf_annotations.return_value = []
             zot.get_collections.return_value = []
+            zot.get_top_item_keys.return_value = {"K1", "K2"}
 
             sync = SyncService(
                 zotero_service=zot,
@@ -189,6 +190,7 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
             res = sync.sync_all_changes()
 
             self.assertEqual(res["affected_papers"], 2)
+            self.assertEqual(res["deleted_papers"], 0)
             zot.get_local_annotations_by_pdf.assert_called_once_with()
             self.assertEqual(zot.get_pdf_annotations.call_count, 2)
             for call in zot.get_pdf_annotations.call_args_list:
@@ -576,6 +578,227 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
             self.assertEqual(doi_row["scite_total_citations"], 99)
             self.assertEqual(doi_row["priority_score"], 78.0)
             self.assertEqual(nodoi_row["priority_score"], 35.0)
+
+    def test_get_read_papers_uses_top_endpoints_without_item_type_filter(self):
+        zot = ZoteroService.__new__(ZoteroService)
+        zot.is_local_available = True
+        zot.cloud_client = None
+
+        raw_sample = [
+            {
+                "version": 1,
+                "data": {
+                    "key": "P1",
+                    "itemType": "journalArticle",
+                    "title": "Main Paper",
+                },
+                "meta": {},
+            },
+            {
+                "version": 1,
+                "data": {
+                    "key": "A1",
+                    "itemType": "attachment",
+                    "title": "Standalone PDF",
+                },
+                "meta": {},
+            },
+            {
+                "version": 1,
+                "data": {"key": "N1", "itemType": "note", "title": "Standalone Note"},
+                "meta": {},
+            },
+            {
+                "version": 1,
+                "data": {"key": "AN1", "itemType": "annotation", "title": "Annotation"},
+                "meta": {},
+            },
+        ]
+        zot._local_get_paginated = MagicMock(return_value=raw_sample)
+
+        # Local library query
+        papers = zot.get_read_papers(tag="ml", limit=50)
+        self.assertEqual([p["key"] for p in papers], ["P1"])
+        zot._local_get_paginated.assert_called_once_with(
+            "items/top", {"tag": "ml"}, max_items=50
+        )
+
+        # Local collection query forwards tag and hits collections/<key>/items/top
+        zot._local_get_paginated.reset_mock()
+        papers = zot.get_read_papers(collection_key="COL1", tag="ml", limit=25)
+        self.assertEqual([p["key"] for p in papers], ["P1"])
+        zot._local_get_paginated.assert_called_once_with(
+            "collections/COL1/items/top", {"tag": "ml"}, max_items=25
+        )
+
+        # Cloud mode: library (limit <= 100 and limit > 100) + collection
+        zot.is_local_available = False
+        cloud = MagicMock()
+        cloud.top.return_value = [raw_sample[0]]
+        cloud.collection_items_top.return_value = [raw_sample[0]]
+        cloud.everything.side_effect = lambda res: res
+        zot.cloud_client = cloud
+
+        papers = zot.get_read_papers(tag="ml", limit=50)
+        self.assertEqual([p["key"] for p in papers], ["P1"])
+        cloud.top.assert_called_once_with(limit=50, tag="ml")
+        cloud.items.assert_not_called()
+
+        cloud.top.reset_mock()
+        papers = zot.get_read_papers(tag="ml", limit=250)
+        self.assertEqual([p["key"] for p in papers], ["P1"])
+        cloud.top.assert_called_once_with(tag="ml")
+        cloud.everything.assert_called_once()
+
+        papers = zot.get_read_papers(collection_key="COL1", tag="ml", limit=25)
+        self.assertEqual([p["key"] for p in papers], ["P1"])
+        cloud.collection_items_top.assert_called_once_with("COL1", limit=25, tag="ml")
+        cloud.collection_items.assert_not_called()
+
+    def test_analyze_library_uses_get_read_papers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zot = MagicMock()
+            zot.get_read_papers.return_value = [{"key": "K1"}, {"key": "K2"}]
+            zot._get_items_raw.side_effect = AssertionError(
+                "Should not call private _get_items_raw"
+            )
+            zot.get_local_annotations_by_pdf.return_value = {}
+
+            sync = SyncService(
+                zotero_service=zot,
+                scite_service=MagicMock(),
+                obsidian_service=ObsidianService(root / "vault"),
+                index_service=IndexService(root / "index.db"),
+                state_path=root / ".sync_state.json",
+            )
+            analyzed_keys: list[str] = []
+
+            def fake_analyze_paper(paper_key: str, **kwargs):
+                analyzed_keys.append(paper_key)
+                return {"key": paper_key, "status": "analyzed"}
+
+            sync.analyze_paper = fake_analyze_paper  # type: ignore[method-assign]
+            llm = MagicMock()
+            llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+                fn(item) for item in items
+            ]
+
+            results = sync.analyze_library(
+                llm=llm, research_focuses=[{"title": "AI"}], force=False
+            )
+
+            zot.get_read_papers.assert_called_once_with(limit=10000)
+            self.assertEqual(analyzed_keys, ["K1", "K2"])
+            self.assertEqual([r["key"] for r in results], ["K1", "K2"])
+
+    def test_get_top_item_keys_local_and_cloud(self):
+        zot = ZoteroService.__new__(ZoteroService)
+        zot.is_local_available = True
+        zot.cloud_client = None
+        zot._local_get = MagicMock(return_value={"K1": 5, "K2": 9})
+
+        local_keys = zot.get_top_item_keys()
+        self.assertEqual(local_keys, {"K1", "K2"})
+        zot._local_get.assert_called_once_with(
+            "items/top", params={"format": "versions"}
+        )
+
+        zot.is_local_available = False
+        cloud = MagicMock()
+        cloud.top.return_value = {"C1": 3, "C2": 8}
+        zot.cloud_client = cloud
+
+        cloud_keys = zot.get_top_item_keys()
+        self.assertEqual(cloud_keys, {"C1", "C2"})
+        cloud.top.assert_called_once_with(format="versions")
+
+    def test_sync_all_changes_and_rebuild_prune_deleted_papers_without_deleting_obsidian_notes(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            idx = IndexService(root / "index.db")
+
+            idx.upsert_papers(
+                [
+                    {
+                        "key": "K1",
+                        "citekey": "keep2024",
+                        "title": "Kept Paper",
+                        "year": 2024,
+                    },
+                    {
+                        "key": "K2",
+                        "citekey": "deleted2024",
+                        "title": "Deleted Paper",
+                        "year": 2024,
+                        "has_obsidian_note": True,
+                    },
+                ]
+            )
+            obs.ensure_directories()
+            deleted_note_path = obs.lit_dir / "@deleted2024.md"
+            deleted_note_path.write_text(
+                "---\n"
+                "zotero_key: K2\n"
+                "citekey: deleted2024\n"
+                "title: Deleted Paper\n"
+                "---\n\n"
+                "## 📝 My Personal Reading Notes\n"
+                "Keep these notes safe on disk.\n",
+                encoding="utf-8",
+            )
+
+            zot = MagicMock()
+            zot.get_changes_since.return_value = ([], 20)
+            zot.get_top_item_keys.return_value = {"K1"}
+            zot.get_collections.return_value = []
+
+            sync = SyncService(
+                zotero_service=zot,
+                scite_service=MagicMock(),
+                obsidian_service=obs,
+                index_service=idx,
+                state_path=root / ".sync_state.json",
+            )
+            res = sync.sync_all_changes()
+
+            self.assertEqual(res["deleted_papers"], 1)
+            self.assertIsNotNone(idx.get_paper_by_key("K1"))
+            self.assertIsNone(idx.get_paper_by_key("K2"))
+            zot.get_collections.assert_called_once_with()
+            self.assertTrue(deleted_note_path.exists())
+            self.assertIn(
+                "Keep these notes safe on disk.",
+                deleted_note_path.read_text(encoding="utf-8"),
+            )
+
+            # Full index rebuild also prunes papers absent from Zotero
+            idx.upsert_paper(
+                {
+                    "key": "K_STALE",
+                    "citekey": "stale2024",
+                    "title": "Stale Paper",
+                    "year": 2024,
+                }
+            )
+            zot.get_read_papers.return_value = [
+                {
+                    "key": "K1",
+                    "citekey": "keep2024",
+                    "title": "Kept Paper",
+                    "year": 2024,
+                    "authors": [],
+                    "tags": [],
+                    "collections": [],
+                }
+            ]
+            count = idx.rebuild_from_sources(zot, obs)
+            self.assertEqual(count, 1)
+            self.assertIsNotNone(idx.get_paper_by_key("K1"))
+            self.assertIsNone(idx.get_paper_by_key("K_STALE"))
 
 
 class TestIndexAndRouters(unittest.TestCase):

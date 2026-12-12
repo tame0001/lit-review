@@ -236,7 +236,10 @@ class SyncService:
                 )
             )
 
-        if force_full or changed_items:
+        active_keys = self.zot.get_top_item_keys()
+        deleted_keys = self.idx.prune_missing_papers(active_keys)
+
+        if force_full or changed_items or deleted_keys:
             self.idx.replace_collections(self.zot.get_collections())
 
         self._save_state({"last_library_version": new_version})
@@ -246,6 +249,7 @@ class SyncService:
             "new_version": new_version,
             "changed_raw_items": len(changed_items),
             "affected_papers": len(affected_keys),
+            "deleted_papers": len(deleted_keys),
             "results": results,
         }
 
@@ -394,12 +398,8 @@ class SyncService:
             else settings.get_research_focuses(active_only=True)["focuses"]
         )
 
-        raw_items = self.zot._get_items_raw()
-        keys = [
-            item["key"]
-            for item in raw_items
-            if item.get("data", {}).get("itemType") not in self.EXCLUDED_ITEM_TYPES
-        ]
+        papers = self.zot.get_read_papers(limit=10000)
+        keys = [paper["key"] for paper in papers if paper.get("key")]
         annotations_by_pdf = self.zot.get_local_annotations_by_pdf() if keys else None
         return llm.run_parallel(
             keys,

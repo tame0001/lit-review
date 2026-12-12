@@ -457,6 +457,20 @@ class IndexService:
     def upsert_paper(self, paper: dict[str, Any]) -> None:
         self.upsert_papers([paper])
 
+    def prune_missing_papers(self, active_keys: set[str]) -> list[str]:
+        """Remove indexed papers whose Zotero keys are no longer active."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT key FROM papers").fetchall()
+            stale_keys = sorted(
+                str(r["key"]) for r in rows if str(r["key"]) not in active_keys
+            )
+            if stale_keys:
+                conn.executemany(
+                    "DELETE FROM papers WHERE key = ?",
+                    [(key,) for key in stale_keys],
+                )
+        return stale_keys
+
     def update_bonus(
         self, citekey: str, manual_bonus: float, priority_score: float
     ) -> None:
@@ -558,6 +572,7 @@ class IndexService:
             p = {**p, "citekey": ck}
             records.append(self.build_summary_record(p, obs_meta_by_citekey.get(ck)))
         self.upsert_papers(records)
+        self.prune_missing_papers({str(r["key"]) for r in records if r.get("key")})
 
         cols = zot.get_collections()
         self.replace_collections(cols)

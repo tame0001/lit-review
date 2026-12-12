@@ -68,12 +68,19 @@ class CitationService:
         cleaned = re.sub(r"\(\[([^\]]+)\]\(zotero://[^)]+\)\)", r"(\1)", cleaned)
 
         abstract_lines: list[str] = []
+        personal_lines: list[str] = []
         in_abstract = False
+        in_personal_notes = False
         sections: dict[str, list[str]] = {}
         current_heading: str | None = None
 
         for raw_line in cleaned.splitlines():
             stripped = raw_line.strip()
+
+            if in_personal_notes:
+                if stripped:
+                    personal_lines.append(raw_line.rstrip())
+                continue
 
             if stripped.startswith("> [!ABSTRACT]"):
                 in_abstract = True
@@ -89,14 +96,16 @@ class CitationService:
                 in_abstract = False
 
             if raw_line.startswith("## "):
-                current_heading = stripped
-                sections.setdefault(current_heading, [])
+                if stripped == ObsidianService.PERSONAL_NOTES_HEADER:
+                    in_personal_notes = True
+                    current_heading = None
+                else:
+                    current_heading = stripped
+                    sections.setdefault(current_heading, [])
                 continue
 
             if current_heading is not None and stripped:
                 sections[current_heading].append(raw_line.rstrip())
-
-        personal_lines = sections.get(ObsidianService.PERSONAL_NOTES_HEADER, [])
 
         highlight_blocks: list[str] = []
         for heading in CitationService._HIGHLIGHT_HEADINGS:

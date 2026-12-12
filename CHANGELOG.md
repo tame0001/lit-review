@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Persistent Triage on Unsynced Papers:** Materialize a minimal `@citekey.md` note on the first `PATCH /bonus` or `PATCH /status` request so triage edits persist across syncs, LLM analysis, and index rebuilds.
 - **Centralized Priority Scoring:** Consolidate priority scoring and cross-year legacy `relevance_score` inference (anchored on `llm_analyzed_at`) into `scoring.py`, and encapsulate `refresh_citations()` frontmatter updates (including no-DOI recency refresh) inside `ObsidianService`.
 - **arXiv Paper Lookup:** Index `arxiv_id_normalized` from Zotero `doi`, `url`, `archiveID`, and `extra` (with automatic backfill for `10.48550/arXiv.*` DOIs) so `/api/papers/lookup` detects arXiv papers lacking an arXiv DOI.
+- **Citation Note Parsing:** Preserve all content (including `## ` subheadings) under `## 📝 My Personal Reading Notes` in `CitationService._parse_note_sections()`.
+- **Zotero Top-Level Fetching:** Switch `ZoteroService.get_read_papers()` to `/items/top` (and collection `/items/top`, forwarding `tag` in local collection queries) without the broken `itemType` negation filter, and route `SyncService.analyze_library()` through `get_read_papers(limit=10000)`.
+- **Zotero Deletion Sync:** Reconcile SQLite `papers` against active top-level keys (`items/top?format=versions`) during both delta sync and full index rebuild so trashed or deleted Zotero items are pruned from the index while preserving Obsidian notes on disk.
 
 ---
 

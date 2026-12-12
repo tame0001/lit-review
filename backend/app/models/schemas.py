@@ -81,6 +81,7 @@ class SyncAllResponse(BaseModel):
     new_version: int
     changed_raw_items: int
     affected_papers: int
+    deleted_papers: int = 0
     results: list[SyncPaperResult]
 
 
