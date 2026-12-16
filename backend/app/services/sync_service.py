@@ -18,6 +18,7 @@ Key Capabilities:
 import json
 from pathlib import Path
 from typing import Any
+from ..atomic_io import atomic_write_text
 from ..config import DATA_DIR, settings
 from .zotero_service import ZoteroService
 from .scite_service import SciteService
@@ -62,7 +63,7 @@ class SyncService:
         return {"last_library_version": None}
 
     def _save_state(self, state: dict[str, Any]) -> None:
-        self.state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        atomic_write_text(self.state_path, json.dumps(state, indent=2) + "\n")
 
     # -------------------------------------------------------------------------
     # Parent Resolution for Delta Items

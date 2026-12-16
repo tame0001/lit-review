@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -6,7 +7,13 @@ from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 import httpx2
 
-from app.dependencies import get_citation_service
+from app.dependencies import (
+    get_citation_service,
+    get_index_service,
+    get_llm_service,
+    get_obsidian_service,
+    get_zotero_service,
+)
 from app.main import app
 from app.services.citation_service import CitationService
 from app.services.index_service import IndexService
@@ -358,7 +365,13 @@ Great empirical paper for Section 2.
         service = CitationService(
             index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
         )
-        with patch("app.services.citation_service.time.sleep") as mock_sleep:
+        with (
+            patch(
+                "app.services.citation_service.time.monotonic",
+                side_effect=[0.0, 42.0, 100.0, 165.0, 200.0],
+            ),
+            patch("app.services.citation_service.time.sleep") as mock_sleep,
+        ):
             res = service.screen_citations(
                 "Agricultural adoption",
                 batch_max_papers=1,
@@ -368,9 +381,32 @@ Great empirical paper for Section 2.
 
         self.assertEqual(res["batches_run"], 5)
         self.assertEqual(wave_sizes, [2, 2, 1])
-        self.assertEqual(mock_sleep.call_count, 2)
-        for call in mock_sleep.call_args_list:
-            self.assertEqual(call.args[0], 60.0)
+        # Wave 1 took 42s -> sleeps remaining 18s; wave 2 took 65s -> skips sleep
+        mock_sleep.assert_called_once_with(18.0)
+
+        # Stage 2 uses the same elapsed-aware wave helper
+        mock_llm.chat_json.return_value = {
+            "stance": "context",
+            "relevance_score": 2,
+            "context_summary": "Context.",
+            "quotes": [],
+        }
+        with (
+            patch(
+                "app.services.citation_service.time.monotonic",
+                side_effect=[0.0, 15.0, 60.0],
+            ),
+            patch("app.services.citation_service.time.sleep") as mock_sleep_stage2,
+        ):
+            verify_res = service.verify_citations(
+                "Agricultural adoption",
+                ["W0", "W1", "W2"],
+                wave_size=2,
+                wave_window_seconds=60.0,
+            )
+
+        self.assertEqual(verify_res["papers_verified"], 3)
+        mock_sleep_stage2.assert_called_once_with(45.0)
 
     def test_chat_json_retries_on_http_400_rate_limit(self):
         llm = LLMService(api_key="test-key")
@@ -397,6 +433,117 @@ Great empirical paper for Section 2.
         self.assertEqual(parsed, {"matches": []})
         self.assertEqual(mock_post.call_count, 2)
         mock_sleep.assert_called_once_with(20.0)
+
+    def test_llm_chat_json_supports_per_call_model_override(self):
+        llm = LLMService(model="qwen3.8:27b", api_key="test-key")
+        req = httpx2.Request("POST", f"{llm.BASE_URL}/chat/completions")
+        ok_resp = httpx2.Response(
+            200,
+            request=req,
+            json={"choices": [{"message": {"content": '{"ok": true}'}}]},
+        )
+
+        with patch.object(llm.client, "post", return_value=ok_resp) as mock_post:
+            parsed = llm.chat_json("hello", model="gemma4:26b-a4b")
+
+        self.assertEqual(parsed, {"ok": True})
+        self.assertEqual(llm.model, "qwen3.8:27b")
+        sent_json = mock_post.call_args.kwargs["json"]
+        self.assertEqual(sent_json["model"], "gemma4:26b-a4b")
+
+    def test_stage1_and_stage2_pass_citation_model_override_to_shared_llm(self):
+        self.obs.create_or_update_literature_note(
+            {
+                "key": "KM1",
+                "citekey": "model2024",
+                "title": "Model Override Paper",
+                "year": 2024,
+                "abstract": "Abstract for model check.",
+            }
+        )
+        self.idx.upsert_papers(
+            [
+                {
+                    "key": "KM1",
+                    "citekey": "model2024",
+                    "title": "Model Override Paper",
+                    "year": 2024,
+                    "has_obsidian_note": True,
+                    "priority_score": 40.0,
+                }
+            ]
+        )
+
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(b) for b in items
+        ]
+        mock_llm.chat_json.side_effect = [
+            {
+                "matches": [
+                    {"citekey": "model2024", "score": 4, "rationale": "Relevant."}
+                ]
+            },
+            {
+                "stance": "supporting",
+                "relevance_score": 4,
+                "context_summary": "Supports claim.",
+                "quotes": [
+                    {
+                        "quote": "Abstract for model check.",
+                        "page": None,
+                        "source": "abstract",
+                    }
+                ],
+            },
+        ]
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.return_value = None
+
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
+        )
+        svc.screen_citations("Test claim")
+        svc.verify_citations("Test claim", ["KM1"])
+
+        self.assertEqual(mock_llm.chat_json.call_count, 2)
+        for call in mock_llm.chat_json.call_args_list:
+            self.assertEqual(call.kwargs["model"], "gemma4:26b-a4b")
+
+    def test_get_zotero_lazy_init_is_thread_safe(self):
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=MagicMock(),
+        )
+        barrier = threading.Barrier(4)
+        created_zot = MagicMock()
+        results: list[object] = []
+
+        def fake_zotero_ctor():
+            return created_zot
+
+        with patch(
+            "app.services.citation_service.ZoteroService",
+            side_effect=fake_zotero_ctor,
+        ) as mock_ctor:
+
+            def worker():
+                barrier.wait()
+                results.append(svc._get_zotero())
+
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        mock_ctor.assert_called_once_with()
+        self.assertEqual(len(results), 4)
+        self.assertTrue(all(r is created_zot for r in results))
 
 
 class TestCitationServiceStage2(unittest.TestCase):
@@ -780,3 +927,37 @@ class TestCitationRouter(unittest.TestCase):
             ).status_code,
             503,
         )
+
+    def test_get_citation_service_shares_llm_and_zotero_singletons(self):
+        factories = (
+            get_citation_service,
+            get_llm_service,
+            get_zotero_service,
+            get_index_service,
+            get_obsidian_service,
+        )
+        for fn in factories:
+            fn.cache_clear()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                fake_llm = MagicMock()
+                fake_zot = MagicMock()
+                fake_idx = IndexService(Path(tmp) / "index.db")
+                fake_obs = ObsidianService(Path(tmp) / "vault")
+
+                with (
+                    patch("app.dependencies.LLMService", return_value=fake_llm),
+                    patch("app.dependencies.ZoteroService", return_value=fake_zot),
+                    patch("app.dependencies.IndexService", return_value=fake_idx),
+                    patch("app.dependencies.ObsidianService", return_value=fake_obs),
+                ):
+                    citation_svc = get_citation_service()
+                    self.assertIs(citation_svc.llm, get_llm_service())
+                    self.assertIs(citation_svc.llm, fake_llm)
+                    self.assertIs(citation_svc._get_zotero(), get_zotero_service())
+                    self.assertIs(citation_svc._get_zotero(), fake_zot)
+                    self.assertEqual(citation_svc.model, CitationService.DEFAULT_MODEL)
+        finally:
+            for fn in factories:
+                fn.cache_clear()

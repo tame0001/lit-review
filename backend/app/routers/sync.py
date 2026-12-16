@@ -1,5 +1,6 @@
 """Sync API routes."""
 
+import threading
 from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from ..dependencies import LLMDep, SyncDep
@@ -11,6 +12,7 @@ from ..models.schemas import (
 )
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
+_sync_op_lock = threading.Lock()
 
 
 @router.post("")
@@ -21,13 +23,29 @@ def sync_all_changes(
     ] = False,
 ) -> SyncAllResponse:
     """Trigger incremental delta sync (or full sync) from Zotero -> Scite -> Obsidian."""
-    return SyncAllResponse(**sync.sync_all_changes(force_full=force_full))
+    if not _sync_op_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail="A library sync or citation refresh is already in progress.",
+        )
+    try:
+        return SyncAllResponse(**sync.sync_all_changes(force_full=force_full))
+    finally:
+        _sync_op_lock.release()
 
 
 @router.post("/citations")
 def refresh_citations(sync: SyncDep) -> RefreshCitationsResponse:
     """Refresh Scite.ai citation tallies and recalculate priority scores for all notes."""
-    return RefreshCitationsResponse(**sync.refresh_citations())
+    if not _sync_op_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail="A library sync or citation refresh is already in progress.",
+        )
+    try:
+        return RefreshCitationsResponse(**sync.refresh_citations())
+    finally:
+        _sync_op_lock.release()
 
 
 @router.post("/{item_key}")

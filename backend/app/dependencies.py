@@ -52,6 +52,8 @@ def get_citation_service() -> CitationService:
     return CitationService(
         index_service=get_index_service(),
         obsidian_service=get_obsidian_service(),
+        llm_service=get_llm_service(),
+        zotero_service=get_zotero_service(),
     )
 
 

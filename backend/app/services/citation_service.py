@@ -7,8 +7,9 @@ using compact priority-ordered paper cards packed dynamically by character/token
 """
 
 import re
+import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 from .index_service import IndexService
 from .llm_service import LLMService
@@ -45,16 +46,45 @@ class CitationService:
         obsidian_service: ObsidianService | None = None,
         llm_service: LLMService | None = None,
         zotero_service: ZoteroService | None = None,
+        model: str | None = None,
     ):
         self.idx = index_service or IndexService()
         self.obs = obsidian_service or ObsidianService()
-        self.llm = llm_service or LLMService(model=self.DEFAULT_MODEL)
+        self.model = model or self.DEFAULT_MODEL
+        self.llm = llm_service or LLMService(model=self.model)
         self._zot: ZoteroService | None = zotero_service
+        self._zot_lock = threading.Lock()
+
+    def _run_in_waves(
+        self,
+        items: list[Any],
+        worker_fn: Callable[[Any], Any],
+        *,
+        max_workers: int,
+        wave_size: int,
+        wave_window_seconds: float,
+    ) -> list[Any]:
+        """Run `worker_fn` across items in rate-limited waves using elapsed-aware pacing."""
+        workers = max(1, min(max_workers, self.DEFAULT_MAX_WORKERS))
+        step = max(1, wave_size)
+        results: list[Any] = []
+        for start in range(0, len(items), step):
+            wave_started = time.monotonic()
+            wave = items[start : start + step]
+            results.extend(self.llm.run_parallel(wave, worker_fn, max_workers=workers))
+            has_more_waves = (start + step) < len(items)
+            if has_more_waves and wave_window_seconds > 0:
+                remaining = wave_window_seconds - (time.monotonic() - wave_started)
+                if remaining > 0:
+                    time.sleep(remaining)
+        return results
 
     def _get_zotero(self) -> ZoteroService:
-        """Lazily initialize ZoteroService only when Stage 2 needs PDF full-text."""
+        """Lazily initialize ZoteroService in a thread-safe manner when Stage 2 needs PDF full-text."""
         if self._zot is None:
-            self._zot = ZoteroService()
+            with self._zot_lock:
+                if self._zot is None:
+                    self._zot = ZoteroService()
         return self._zot
 
     @staticmethod
@@ -251,7 +281,7 @@ Paper Cards:
 {cards_blob}
 """
 
-        result = self.llm.chat_json(prompt, temperature=0.1)
+        result = self.llm.chat_json(prompt, temperature=0.1, model=self.model)
         raw_matches = result.get("matches", [])
         if not isinstance(raw_matches, list):
             return []
@@ -334,20 +364,13 @@ Paper Cards:
                 "candidates": [],
             }
 
-        workers = max(1, min(max_workers, self.DEFAULT_MAX_WORKERS))
-        step = max(1, wave_size)
-        batch_results: list[list[dict[str, Any]]] = []
-        for start in range(0, len(batches), step):
-            wave = batches[start : start + step]
-            wave_results = self.llm.run_parallel(
-                wave,
-                lambda batch: self._screen_batch(clean_claim, batch),
-                max_workers=workers,
-            )
-            batch_results.extend(wave_results)
-            has_more_waves = (start + step) < len(batches)
-            if has_more_waves and wave_window_seconds > 0:
-                time.sleep(wave_window_seconds)
+        batch_results: list[list[dict[str, Any]]] = self._run_in_waves(
+            batches,
+            lambda batch: self._screen_batch(clean_claim, batch),
+            max_workers=max_workers,
+            wave_size=wave_size,
+            wave_window_seconds=wave_window_seconds,
+        )
 
         merged_by_citekey: dict[str, dict[str, Any]] = {}
         for batch_matches in batch_results:
@@ -506,7 +529,7 @@ Instructions:
 }}
 """
 
-        result = self.llm.chat_json(prompt, temperature=0.1)
+        result = self.llm.chat_json(prompt, temperature=0.1, model=self.model)
         raw_stance = str(result.get("stance") or "weak").strip().lower()
         stance = raw_stance if raw_stance in self._VALID_STANCES else "weak"
         score = self._parse_score(result.get("relevance_score"))
@@ -603,20 +626,13 @@ Instructions:
                 "results": [],
             }
 
-        workers = max(1, min(max_workers, self.DEFAULT_MAX_WORKERS))
-        step = max(1, wave_size)
-        verified_results: list[dict[str, Any]] = []
-        for start in range(0, len(resolved_papers), step):
-            wave = resolved_papers[start : start + step]
-            wave_results = self.llm.run_parallel(
-                wave,
-                lambda paper: self._verify_single_paper(clean_claim, paper),
-                max_workers=workers,
-            )
-            verified_results.extend(wave_results)
-            has_more_waves = (start + step) < len(resolved_papers)
-            if has_more_waves and wave_window_seconds > 0:
-                time.sleep(wave_window_seconds)
+        verified_results: list[dict[str, Any]] = self._run_in_waves(
+            resolved_papers,
+            lambda paper: self._verify_single_paper(clean_claim, paper),
+            max_workers=max_workers,
+            wave_size=wave_size,
+            wave_window_seconds=wave_window_seconds,
+        )
 
         ranked = sorted(
             verified_results,

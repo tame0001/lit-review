@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Citation Note Parsing:** Preserve all content (including `## ` subheadings) under `## 📝 My Personal Reading Notes` in `CitationService._parse_note_sections()`.
 - **Zotero Top-Level Fetching:** Switch `ZoteroService.get_read_papers()` to `/items/top` (and collection `/items/top`, forwarding `tag` in local collection queries) without the broken `itemType` negation filter, and route `SyncService.analyze_library()` through `get_read_papers(limit=10000)`.
 - **Zotero Deletion Sync:** Reconcile SQLite `papers` against active top-level keys (`items/top?format=versions`) during both delta sync and full index rebuild so trashed or deleted Zotero items are pruned from the index while preserving Obsidian notes on disk.
+- **Atomic File Writes & Locking:** Replace in-place writes to Obsidian notes, `research_focus.json`, and `.sync_state.json` with temp-file + `fsync` + `os.replace()` via `atomic_io.atomic_write_text()`, and serialize concurrent read-modify-write updates with per-note and focus-config locks.
+- **Citation Service Wiring:** Inject shared `get_llm_service()` and `get_zotero_service()` singletons into `get_citation_service()`, add per-call `model` override support to `LLMService.chat_json()`, and guard fallback `CitationService._get_zotero()` lazy initialization with a lock.
+- **Wave Pacing & Sync Guard:** Switch `CitationService` Stage 1/Stage 2 wave delays to elapsed-aware pacing via `_run_in_waves()` and add non-blocking `409 Conflict` in-flight locks to `POST /api/sync` and `POST /api/sync/citations`.
 
 ---
 

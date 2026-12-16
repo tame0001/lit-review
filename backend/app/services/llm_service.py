@@ -96,11 +96,13 @@ class LLMService:
                 "message": str(e),
             }
 
-    def _chat_json(self, prompt: str, temperature: float = 0.1) -> dict[str, Any]:
+    def _chat_json(
+        self, prompt: str, temperature: float = 0.1, model: str | None = None
+    ) -> dict[str, Any]:
         """Send a concurrency-capped chat completion request and parse JSON."""
         self._require_api_key()
         body = {
-            "model": self.model,
+            "model": model or self.model,
             "temperature": temperature,
             "messages": [{"role": "user", "content": prompt}],
         }
@@ -138,9 +140,11 @@ class LLMService:
         except json.JSONDecodeError as e:
             raise ValueError(f"LLM returned invalid JSON: {e}") from e
 
-    def chat_json(self, prompt: str, temperature: float = 0.1) -> dict[str, Any]:
+    def chat_json(
+        self, prompt: str, temperature: float = 0.1, model: str | None = None
+    ) -> dict[str, Any]:
         """Public wrapper for sending a concurrency-capped JSON chat completion request."""
-        return self._chat_json(prompt, temperature=temperature)
+        return self._chat_json(prompt, temperature=temperature, model=model)
 
     def run_parallel(
         self,

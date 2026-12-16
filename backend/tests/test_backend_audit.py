@@ -1,11 +1,14 @@
 from datetime import date, datetime, timezone
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
+
+from app.atomic_io import atomic_write_text
 
 from app.dependencies import (
     get_index_service,
@@ -800,6 +803,75 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
             self.assertIsNotNone(idx.get_paper_by_key("K1"))
             self.assertIsNone(idx.get_paper_by_key("K_STALE"))
 
+    def test_atomic_write_text_replaces_atomically_and_cleans_up_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "nested" / "state.json"
+
+            atomic_write_text(target, '{"v": 1}\n')
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"v": 1}\n')
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["state.json"])
+
+            with patch("app.atomic_io.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    atomic_write_text(target, '{"v": 2}\n')
+
+            # Original content preserved and temp file cleaned up
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"v": 1}\n')
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["state.json"])
+
+    def test_obsidian_concurrent_bonus_and_status_updates_do_not_clobber(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = ObsidianService(tmp)
+            obs.create_or_update_literature_note(
+                {"key": "K1", "citekey": "race2024", "title": "Race Test", "year": 2024}
+            )
+            note_path = obs.lit_dir / "@race2024.md"
+            note_path.write_text(
+                note_path.read_text(encoding="utf-8").replace(
+                    "<!-- You can write your personal thoughts, meeting notes, or project ideas here.\n"
+                    "     The sync script will NEVER overwrite this section when updating! -->",
+                    "Keep this handwritten paragraph safe.",
+                ),
+                encoding="utf-8",
+            )
+
+            errors: list[BaseException] = []
+
+            def bonus_worker():
+                try:
+                    for i in range(20):
+                        obs.update_bonus("race2024", float(i + 1))
+                except BaseException as exc:
+                    errors.append(exc)
+
+            def status_worker():
+                try:
+                    for i in range(20):
+                        obs.update_status("race2024", "read" if i < 19 else "unread")
+                except BaseException as exc:
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=bonus_worker)
+            t2 = threading.Thread(target=status_worker)
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            self.assertEqual(errors, [])
+            note = obs.get_literature_note("race2024")
+            self.assertIsNotNone(note)
+            assert note is not None
+            self.assertEqual(note["metadata"]["manual_bonus"], 20.0)
+            self.assertEqual(note["metadata"]["status"], "unread")
+            self.assertEqual(note["metadata"]["status_override"], "unread")
+            self.assertIn("Keep this handwritten paragraph safe.", note["content"])
+            self.assertEqual(
+                [p.name for p in obs.lit_dir.iterdir()],
+                ["@race2024.md"],
+            )
+
 
 class TestIndexAndRouters(unittest.TestCase):
     def setUp(self):
@@ -1099,3 +1171,60 @@ class TestIndexAndRouters(unittest.TestCase):
         self.assertTrue(res["found"])
         self.assertEqual(res["match_type"], "arxiv")
         self.assertEqual(res["paper"]["citekey"], "legacy2024")
+
+    def test_sync_and_citations_reject_concurrent_runs_and_release_on_error(self):
+        started = threading.Event()
+        release = threading.Event()
+        sync_mock = MagicMock(spec=SyncService)
+
+        def blocking_sync(force_full: bool = False):
+            started.set()
+            release.wait(timeout=5.0)
+            return {
+                "previous_version": 1,
+                "new_version": 2,
+                "changed_raw_items": 0,
+                "affected_papers": 0,
+                "deleted_papers": 0,
+                "results": [],
+            }
+
+        sync_mock.sync_all_changes.side_effect = blocking_sync
+        app.dependency_overrides[get_sync_service] = lambda: sync_mock
+
+        first_status: list[int] = []
+
+        def run_first():
+            resp = self.client.post("/api/sync")
+            first_status.append(resp.status_code)
+
+        t = threading.Thread(target=run_first)
+        t.start()
+        self.assertTrue(started.wait(timeout=2.0))
+
+        # Concurrent sync or citation refresh must be rejected immediately with 409
+        dup_sync = self.client.post("/api/sync")
+        self.assertEqual(dup_sync.status_code, 409)
+        dup_citations = self.client.post("/api/sync/citations")
+        self.assertEqual(dup_citations.status_code, 409)
+
+        release.set()
+        t.join(timeout=2.0)
+        self.assertEqual(first_status, [200])
+
+        # Exception inside refresh_citations still releases the lock
+        sync_mock.refresh_citations.side_effect = RuntimeError("scite down")
+        err_client = TestClient(app, raise_server_exceptions=False)
+        err_resp = err_client.post("/api/sync/citations")
+        self.assertEqual(err_resp.status_code, 500)
+
+        sync_mock.sync_all_changes.side_effect = lambda force_full=False: {
+            "previous_version": 2,
+            "new_version": 3,
+            "changed_raw_items": 0,
+            "affected_papers": 0,
+            "deleted_papers": 0,
+            "results": [],
+        }
+        after_err = self.client.post("/api/sync")
+        self.assertEqual(after_err.status_code, 200)

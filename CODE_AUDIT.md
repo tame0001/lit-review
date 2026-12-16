@@ -15,6 +15,9 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Bug 1.9 (`CitationService._parse_note_sections()` dropping personal notes under `## ` subheadings) has been resolved and removed.
 >   - Bug 1.10 (unverified Zotero `itemType` negation syntax & unfiltered `analyze_library()`) has been resolved and removed by switching `get_read_papers()` to `/items/top` (and collection `/items/top`) without `itemType` negation (verified against live Zotero Local API), forwarding `tag` in local collection queries, and routing `analyze_library()` through `get_read_papers(limit=10000)`.
 >   - Bug 1.11 (sync never handling Zotero deletions) has been resolved and removed via active top-level key reconciliation (`items/top?format=versions`) in both `SyncService.sync_all_changes()` and `IndexService.rebuild_from_sources()`, pruning trashed/deleted Zotero items from SQLite without deleting Obsidian notes on disk.
+>   - Bug 1.12 (non-atomic writes to Dropbox-backed vault and state files) has been resolved and removed via `atomic_io.atomic_write_text()` (temp file + `fsync` + `os.replace()`) across notes, `research_focus.json`, and `.sync_state.json`, plus per-note and focus-config `threading.Lock` guards.
+>   - Item 2.1 (Citation Finder service wiring: duplicate `ZoteroService` with lazy-init race and split `LLMService` concurrency semaphores) has been resolved and removed by sharing `get_llm_service()` and `get_zotero_service()` in `get_citation_service()`, supporting per-call `model` overrides in `LLMService.chat_json()`, and adding double-checked locking to `CitationService._get_zotero()`.
+>   - Item 2.2 (blocking requests & wave `time.sleep(60)` in Citation Finder and Sync) has been mitigated via Option A: elapsed-aware wave pacing (`_run_in_waves`) in `CitationService` and non-blocking `409 Conflict` in-flight locks on `POST /api/sync` and `POST /api/sync/citations` (SSE progress streaming deferred unless needed later).
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
@@ -22,26 +25,11 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 
 ## Phase 1: Backend Bugs, Performance, and Data Integrity
 
-### 1.12 Non-atomic writes to the Dropbox-backed vault and state files
-- **Files:** [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L399), [obsidian_service.py](file:///home/tam/github/lit-review/backend/app/services/obsidian_service.py#L459), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L61-L62), [config.py](file:///home/tam/github/lit-review/backend/app/config.py#L48-L56)
-- **Issue:** Notes, `research_focus.json`, and `.sync_state.json` are overwritten in place. A crash or concurrent Dropbox sync mid-write can truncate a note and lose personal notes. There is also no locking between concurrent requests (e.g., a bonus PATCH during a full sync).
-- **Fix direction:** Write to a temp file in the same directory, then `os.replace()`, and add a per-note lock if needed.
+*All Phase 1 items have been resolved.*
 
 ---
 
 ## Phase 2: Backend Architecture, Error Handling, and Endpoints
-
-### 2.1 🆕 Citation Finder service wiring: duplicate `ZoteroService` and split LLM rate-limit semaphores
-- **Files:** [dependencies.py](file:///home/tam/github/lit-review/backend/app/dependencies.py#L45-L55), [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L42-L58)
-- **Issues:**
-  1. `get_citation_service()` omits `zotero_service=get_zotero_service()`. When Stage 2 runs, `CitationService._get_zotero()` creates a **second** `ZoteroService` instance (duplicate `httpx2.Client`, duplicate `cloud_client`, duplicate localhost probe, and an unsynchronized lazy-init race on `self._zot is None`).
-  2. `CitationService` constructs its own `LLMService(model="gemma4:26b-a4b")` separate from `get_llm_service()` (`qwen3.8:27b`), so each has an independent concurrency semaphore. Concurrent citation runs and paper analysis can together exceed the 10-worker / 20 req/min Purdue GenAI limit (`AGENTS.md` Invariant #6).
-- **Fix direction:** Inject `get_zotero_service()` in `get_citation_service()`, and share a single concurrency semaphore / rate limiter across `LLMService` instances (or pass a per-call `model` override to a shared `LLMService`).
-
-### 2.2 🆕 Long-running blocking HTTP requests & wave `time.sleep(60)` in Citation Finder and Sync
-- **Files:** [citations.py](file:///home/tam/github/lit-review/backend/app/routers/citations.py#L43-L72), [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L331-L341), [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L600-L610), [sync.py](file:///home/tam/github/lit-review/backend/app/routers/sync.py#L16-L31)
-- **Issue:** `POST /api/citations/screen`, `POST /api/citations/verify`, `POST /api/sync?force_full=true`, and `POST /api/sync/citations` all execute multi-minute workloads synchronously inside a single HTTP request. Stage 1 and Stage 2 explicitly call `time.sleep(60.0)` between every wave of 18 requests—holding a FastAPI worker thread open for several minutes with no progress feedback, cancellation, or duplicate-run guard, and risking browser/Caddy timeouts.
-- **Fix direction:** Stream progress via FastAPI SSE (`EventSourceResponse`) or run as background jobs with a status endpoint and in-flight guard.
 
 ### 2.3 🆕 Single failure aborts whole batch in delta sync, Stage 1 screening, and Stage 2 verification
 - **Files:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L236-L243), [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L333-L338), [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L602-L607)
