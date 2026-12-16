@@ -76,6 +76,11 @@ class SyncPaperResult(BaseModel):
     path: str | None = None
 
 
+class SyncErrorItem(BaseModel):
+    key: str
+    error: str
+
+
 class SyncAllResponse(BaseModel):
     previous_version: int | None = None
     new_version: int
@@ -83,6 +88,7 @@ class SyncAllResponse(BaseModel):
     affected_papers: int
     deleted_papers: int = 0
     results: list[SyncPaperResult]
+    errors: list[SyncErrorItem] = []
 
 
 class AnalyzePaperResult(BaseModel):
@@ -160,6 +166,7 @@ class CitationScreenResponse(BaseModel):
     papers_screened: int
     batches_run: int
     candidates: list[CitationCandidate]
+    warnings: list[str] = []
 
 
 class CitationVerifyRequest(BaseModel):
@@ -215,3 +222,4 @@ class CitationVerifyResponse(BaseModel):
     papers_verified: int
     not_found: list[str] = []
     results: list[CitationVerifiedPaper]
+    warnings: list[str] = []

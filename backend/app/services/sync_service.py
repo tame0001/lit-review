@@ -16,6 +16,7 @@ Key Capabilities:
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 from ..atomic_io import atomic_write_text
@@ -30,6 +31,8 @@ from .scoring import (
     parse_optional_year,
     resolve_relevance_score,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SyncService:
@@ -222,28 +225,42 @@ class SyncService:
         """
         state = self._load_state()
         since_version = None if force_full else state.get("last_library_version")
+        prior_failed = set(state.get("failed_keys") or []) if not force_full else set()
 
         changed_items, new_version = self.zot.get_changes_since(since_version)
+        active_keys = self.zot.get_top_item_keys()
         affected_keys = self._resolve_affected_paper_keys(changed_items)
+        if prior_failed:
+            affected_keys.update(prior_failed & active_keys)
+
         annotations_by_pdf = (
             self.zot.get_local_annotations_by_pdf() if affected_keys else None
         )
 
         results: list[dict[str, Any]] = []
+        failed_keys: list[str] = []
+        errors: list[dict[str, str]] = []
         for key in sorted(affected_keys):
-            results.append(
-                self.sync_paper(
-                    key, force=force_full, annotations_by_pdf=annotations_by_pdf
+            try:
+                results.append(
+                    self.sync_paper(
+                        key, force=force_full, annotations_by_pdf=annotations_by_pdf
+                    )
                 )
-            )
+            except Exception as exc:
+                logger.warning("Failed to sync paper %s: %s", key, exc)
+                failed_keys.append(key)
+                errors.append({"key": key, "error": str(exc)})
 
-        active_keys = self.zot.get_top_item_keys()
         deleted_keys = self.idx.prune_missing_papers(active_keys)
 
         if force_full or changed_items or deleted_keys:
             self.idx.replace_collections(self.zot.get_collections())
 
-        self._save_state({"last_library_version": new_version})
+        new_state: dict[str, Any] = {"last_library_version": new_version}
+        if failed_keys:
+            new_state["failed_keys"] = failed_keys
+        self._save_state(new_state)
 
         return {
             "previous_version": since_version,
@@ -252,6 +269,7 @@ class SyncService:
             "affected_papers": len(affected_keys),
             "deleted_papers": len(deleted_keys),
             "results": results,
+            "errors": errors,
         }
 
     def analyze_paper(

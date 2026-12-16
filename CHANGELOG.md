@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Atomic File Writes & Locking:** Replace in-place writes to Obsidian notes, `research_focus.json`, and `.sync_state.json` with temp-file + `fsync` + `os.replace()` via `atomic_io.atomic_write_text()`, and serialize concurrent read-modify-write updates with per-note and focus-config locks.
 - **Citation Service Wiring:** Inject shared `get_llm_service()` and `get_zotero_service()` singletons into `get_citation_service()`, add per-call `model` override support to `LLMService.chat_json()`, and guard fallback `CitationService._get_zotero()` lazy initialization with a lock.
 - **Wave Pacing & Sync Guard:** Switch `CitationService` Stage 1/Stage 2 wave delays to elapsed-aware pacing via `_run_in_waves()` and add non-blocking `409 Conflict` in-flight locks to `POST /api/sync` and `POST /api/sync/citations`.
+- **Batch Error Isolation:** Isolate per-paper errors in `SyncService.sync_all_changes()` (saving progress and retrying `failed_keys` on the next sync) and isolate per-batch/per-paper failures plus PDF full-text fallback warnings in `CitationService` Stage 1/Stage 2.
 
 ---
 

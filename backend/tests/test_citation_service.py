@@ -545,6 +545,65 @@ Great empirical paper for Section 2.
         self.assertEqual(len(results), 4)
         self.assertTrue(all(r is created_zot for r in results))
 
+    def test_screen_citations_returns_partial_results_with_warnings_and_raises_if_all_fail(
+        self,
+    ):
+        for key, ck in (("KP1", "failBatch2024"), ("KP2", "okBatch2024")):
+            self.obs.create_or_update_literature_note(
+                {"key": key, "citekey": ck, "title": f"Paper {key}", "year": 2024},
+                llm_insights={
+                    "method_of_study": "RCT",
+                    "key_findings": ["Effect"],
+                    "limitations": [],
+                },
+            )
+            self.idx.upsert_paper(
+                {
+                    "key": key,
+                    "citekey": ck,
+                    "title": f"Paper {key}",
+                    "year": 2024,
+                    "has_obsidian_note": True,
+                    "priority_score": 50.0,
+                }
+            )
+
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(b) for b in items
+        ]
+        mock_llm.chat_json.side_effect = [
+            ValueError("bad json in batch 1"),
+            {
+                "matches": [
+                    {
+                        "citekey": "okBatch2024",
+                        "score": 5,
+                        "rationale": "Strong match.",
+                    }
+                ]
+            },
+        ]
+
+        svc = CitationService(
+            index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
+        )
+        with self.assertLogs("app.services.citation_service", level="WARNING"):
+            res = svc.screen_citations("RCT outcomes", batch_max_papers=1)
+
+        self.assertEqual(res["batches_run"], 2)
+        self.assertEqual([c["citekey"] for c in res["candidates"]], ["okBatch2024"])
+        self.assertEqual(len(res["warnings"]), 1)
+        self.assertIn("bad json in batch 1", res["warnings"][0])
+
+        mock_llm.chat_json.side_effect = [
+            RuntimeError("upstream down"),
+            RuntimeError("upstream down"),
+        ]
+        with self.assertLogs("app.services.citation_service", level="WARNING"):
+            with self.assertRaises(RuntimeError):
+                svc.screen_citations("RCT outcomes", batch_max_papers=1)
+
 
 class TestCitationServiceStage2(unittest.TestCase):
     def setUp(self):
@@ -782,6 +841,82 @@ class TestCitationServiceStage2(unittest.TestCase):
             svc.verify_citations("   ", ["K1"])
         with self.assertRaises(ValueError):
             svc.verify_citations("Valid claim", ["", "  "])
+
+    def test_verify_citations_isolates_paper_failure_surfaces_pdf_warning_and_raises_if_all_fail(
+        self,
+    ):
+        for key, ck in (("KV1", "pdfWarn2024"), ("KV2", "failPaper2024")):
+            self.obs.create_or_update_literature_note(
+                {
+                    "key": key,
+                    "citekey": ck,
+                    "title": f"Paper {key}",
+                    "year": 2024,
+                    "abstract": f"Abstract for {ck}.",
+                }
+            )
+            self.idx.upsert_paper(
+                {
+                    "key": key,
+                    "citekey": ck,
+                    "title": f"Paper {key}",
+                    "year": 2024,
+                    "has_obsidian_note": True,
+                }
+            )
+
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.side_effect = [
+            RuntimeError("corrupt PDF"),
+            None,
+        ]
+
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(p) for p in items
+        ]
+        mock_llm.chat_json.side_effect = [
+            {
+                "stance": "supporting",
+                "relevance_score": 4,
+                "context_summary": "Verified from abstract fallback.",
+                "quotes": [
+                    {
+                        "quote": "Abstract for pdfWarn2024.",
+                        "page": None,
+                        "source": "abstract",
+                    }
+                ],
+            },
+            ValueError("LLM invalid JSON"),
+        ]
+
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
+        )
+        with self.assertLogs("app.services.citation_service", level="WARNING") as cm:
+            res = svc.verify_citations("Test claim", ["KV1", "KV2"])
+
+        self.assertEqual(res["papers_verified"], 1)
+        self.assertEqual(res["results"][0]["citekey"], "pdfWarn2024")
+        self.assertEqual(res["results"][0]["evidence_source"], "abstract")
+        self.assertEqual(len(res["warnings"]), 2)
+        self.assertIn("corrupt PDF", res["warnings"][0])
+        self.assertIn("LLM invalid JSON", res["warnings"][1])
+        self.assertTrue(any("corrupt PDF" in line for line in cm.output))
+
+        # When every paper fails LLM verification, raise rather than silently succeeding
+        mock_zot.get_pdf_full_text.side_effect = [None, None]
+        mock_llm.chat_json.side_effect = [
+            RuntimeError("GenAI offline"),
+            RuntimeError("GenAI offline"),
+        ]
+        with self.assertLogs("app.services.citation_service", level="WARNING"):
+            with self.assertRaises(RuntimeError):
+                svc.verify_citations("Test claim", ["KV1", "KV2"])
 
 
 class TestCitationRouter(unittest.TestCase):

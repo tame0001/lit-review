@@ -199,6 +199,85 @@ class TestZoteroAndObsidianAudit(unittest.TestCase):
             for call in zot.get_pdf_annotations.call_args_list:
                 self.assertIs(call.kwargs["annotations_by_pdf"], prefetched)
 
+    def test_sync_all_changes_isolates_item_failure_saves_state_and_retries_failed_key(
+        self,
+    ):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            idx = IndexService(root / "index.db")
+            state_path = root / ".sync_state.json"
+
+            zot = MagicMock()
+            scite = MagicMock()
+            scite.get_tallies.return_value = {
+                "supporting": 0,
+                "contrasting": 0,
+                "mentioning": 0,
+                "total": 0,
+            }
+
+            zot.get_changes_since.return_value = (
+                [
+                    {"key": "K1", "data": {"itemType": "journalArticle"}},
+                    {"key": "K2", "data": {"itemType": "journalArticle"}},
+                ],
+                15,
+            )
+            zot.get_top_item_keys.return_value = {"K1", "K2"}
+            zot.get_local_annotations_by_pdf.return_value = {}
+            zot.get_collections.return_value = []
+
+            fail_k1 = True
+
+            def fake_metadata(k: str):
+                if k == "K1" and fail_k1:
+                    raise RuntimeError("Zotero timeout on K1")
+                return {
+                    "key": k,
+                    "citekey": f"ck_{k}",
+                    "title": f"Paper {k}",
+                    "authors": [],
+                    "tags": [],
+                    "collections": [],
+                }
+
+            zot.get_paper_metadata.side_effect = fake_metadata
+            zot.get_pdf_annotations.return_value = []
+
+            sync = SyncService(
+                zotero_service=zot,
+                scite_service=scite,
+                obsidian_service=obs,
+                index_service=idx,
+                state_path=state_path,
+            )
+            first = sync.sync_all_changes()
+
+            self.assertEqual(first["affected_papers"], 2)
+            self.assertEqual([r["key"] for r in first["results"]], ["K2"])
+            self.assertEqual(len(first["errors"]), 1)
+            self.assertEqual(first["errors"][0]["key"], "K1")
+            self.assertIn("Zotero timeout on K1", first["errors"][0]["error"])
+
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["last_library_version"], 15)
+            self.assertEqual(saved["failed_keys"], ["K1"])
+
+            # Next delta sync has no new changes, yet retries K1 and clears failed_keys
+            fail_k1 = False
+            zot.get_changes_since.return_value = ([], 16)
+            second = sync.sync_all_changes()
+
+            self.assertEqual(second["affected_papers"], 1)
+            self.assertEqual([r["key"] for r in second["results"]], ["K1"])
+            self.assertEqual(second["errors"], [])
+            saved_after = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_after["last_library_version"], 16)
+            self.assertNotIn("failed_keys", saved_after)
+
     def test_obsidian_path_traversal_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             obs = ObsidianService(tmp)

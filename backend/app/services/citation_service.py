@@ -6,6 +6,7 @@ Screens eligible papers (those indexed in SQLite with an existing Obsidian @cite
 using compact priority-ordered paper cards packed dynamically by character/token budget.
 """
 
+import logging
 import re
 import threading
 import time
@@ -15,6 +16,8 @@ from .index_service import IndexService
 from .llm_service import LLMService
 from .obsidian_service import ObsidianService
 from .zotero_service import ZoteroService
+
+logger = logging.getLogger(__name__)
 
 
 class CitationService:
@@ -63,15 +66,24 @@ class CitationService:
         max_workers: int,
         wave_size: int,
         wave_window_seconds: float,
-    ) -> list[Any]:
-        """Run `worker_fn` across items in rate-limited waves using elapsed-aware pacing."""
+    ) -> list[tuple[Any, Exception | None]]:
+        """Run `worker_fn` across items in rate-limited waves, capturing per-item errors."""
         workers = max(1, min(max_workers, self.DEFAULT_MAX_WORKERS))
         step = max(1, wave_size)
-        results: list[Any] = []
+
+        def safe_worker(item: Any) -> tuple[Any, Exception | None]:
+            try:
+                return worker_fn(item), None
+            except Exception as exc:
+                return None, exc
+
+        results: list[tuple[Any, Exception | None]] = []
         for start in range(0, len(items), step):
             wave_started = time.monotonic()
             wave = items[start : start + step]
-            results.extend(self.llm.run_parallel(wave, worker_fn, max_workers=workers))
+            results.extend(
+                self.llm.run_parallel(wave, safe_worker, max_workers=workers)
+            )
             has_more_waves = (start + step) < len(items)
             if has_more_waves and wave_window_seconds > 0:
                 remaining = wave_window_seconds - (time.monotonic() - wave_started)
@@ -362,9 +374,10 @@ Paper Cards:
                 "papers_screened": len(cards),
                 "batches_run": 0,
                 "candidates": [],
+                "warnings": [],
             }
 
-        batch_results: list[list[dict[str, Any]]] = self._run_in_waves(
+        outcomes = self._run_in_waves(
             batches,
             lambda batch: self._screen_batch(clean_claim, batch),
             max_workers=max_workers,
@@ -372,8 +385,24 @@ Paper Cards:
             wave_window_seconds=wave_window_seconds,
         )
 
+        warnings: list[str] = []
+        first_error: Exception | None = None
+        succeeded_batches = 0
         merged_by_citekey: dict[str, dict[str, Any]] = {}
-        for batch_matches in batch_results:
+        for batch_num, (batch_matches, exc) in enumerate(outcomes, start=1):
+            if exc is not None:
+                if first_error is None:
+                    first_error = exc
+                logger.warning(
+                    "Stage 1 screening batch %d/%d failed: %s",
+                    batch_num,
+                    len(batches),
+                    exc,
+                )
+                warnings.append(f"Batch {batch_num}/{len(batches)} failed: {exc}")
+                continue
+
+            succeeded_batches += 1
             if not batch_matches:
                 continue
             for match in batch_matches:
@@ -381,6 +410,9 @@ Paper Cards:
                 existing = merged_by_citekey.get(ck)
                 if existing is None or match["score"] > existing["score"]:
                     merged_by_citekey[ck] = match
+
+        if succeeded_batches == 0 and first_error is not None:
+            raise first_error
 
         ranked = sorted(
             merged_by_citekey.values(),
@@ -392,6 +424,7 @@ Paper Cards:
             "papers_screened": len(cards),
             "batches_run": len(batches),
             "candidates": ranked[:max_candidates],
+            "warnings": warnings,
         }
 
     def _resolve_paper(self, identifier: str) -> dict[str, Any] | None:
@@ -417,13 +450,16 @@ Paper Cards:
             return f"p. {page_match.group(1).strip()}"
         return text
 
-    def _verify_single_paper(self, claim: str, paper: dict[str, Any]) -> dict[str, Any]:
+    def _verify_single_paper(
+        self, claim: str, paper: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[str]]:
         """Stage 2 verification of one paper using notes/highlights and PDF full-text."""
         citekey = str(paper.get("citekey") or "")
         title = str(paper.get("title") or "Untitled")
         authors = paper.get("authors", [])
         year = paper.get("year")
         year_label = str(year) if year else "n.d."
+        paper_warnings: list[str] = []
 
         note: dict[str, Any] | None = None
         if citekey:
@@ -451,7 +487,16 @@ Paper Cards:
                 full_text = self._get_zotero().get_pdf_full_text(
                     paper_key, max_chars=150_000
                 )
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "Failed to extract PDF full text for %s (%s): %s",
+                    citekey or paper_key,
+                    paper_key,
+                    exc,
+                )
+                paper_warnings.append(
+                    f"Could not read PDF full text for @{citekey or paper_key}: {exc}"
+                )
                 full_text = None
 
         has_full_text = bool(full_text and len(full_text.strip()) >= 500)
@@ -465,19 +510,22 @@ Paper Cards:
             evidence_source = "neither"
 
         if evidence_source == "neither":
-            return {
-                "key": paper_key,
-                "citekey": citekey,
-                "title": title,
-                "authors": authors,
-                "year": year,
-                "has_notes": has_notes,
-                "evidence_source": "neither",
-                "stance": "weak",
-                "score": 0,
-                "context_summary": "No PDF full-text, notes, or abstract available for verification.",
-                "quotes": [],
-            }
+            return (
+                {
+                    "key": paper_key,
+                    "citekey": citekey,
+                    "title": title,
+                    "authors": authors,
+                    "year": year,
+                    "has_notes": has_notes,
+                    "evidence_source": "neither",
+                    "stance": "weak",
+                    "score": 0,
+                    "context_summary": "No PDF full-text, notes, or abstract available for verification.",
+                    "quotes": [],
+                },
+                paper_warnings,
+            )
 
         evidence_parts: list[str] = [f"Paper: [@{citekey}] {title} ({year_label})"]
         if has_notes:
@@ -570,19 +618,22 @@ Instructions:
                 if len(cleaned_quotes) >= 4:
                     break
 
-        return {
-            "key": paper_key,
-            "citekey": citekey,
-            "title": title,
-            "authors": authors,
-            "year": year,
-            "has_notes": has_notes,
-            "evidence_source": evidence_source,
-            "stance": stance,
-            "score": score,
-            "context_summary": context_summary,
-            "quotes": cleaned_quotes,
-        }
+        return (
+            {
+                "key": paper_key,
+                "citekey": citekey,
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "has_notes": has_notes,
+                "evidence_source": evidence_source,
+                "stance": stance,
+                "score": score,
+                "context_summary": context_summary,
+                "quotes": cleaned_quotes,
+            },
+            paper_warnings,
+        )
 
     def verify_citations(
         self,
@@ -624,15 +675,34 @@ Instructions:
                 "papers_verified": 0,
                 "not_found": not_found,
                 "results": [],
+                "warnings": [],
             }
 
-        verified_results: list[dict[str, Any]] = self._run_in_waves(
+        outcomes = self._run_in_waves(
             resolved_papers,
             lambda paper: self._verify_single_paper(clean_claim, paper),
             max_workers=max_workers,
             wave_size=wave_size,
             wave_window_seconds=wave_window_seconds,
         )
+
+        verified_results: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        first_error: Exception | None = None
+        for paper, (outcome, exc) in zip(resolved_papers, outcomes):
+            label = str(paper.get("citekey") or paper.get("key") or "unknown")
+            if exc is not None:
+                if first_error is None:
+                    first_error = exc
+                logger.warning("Stage 2 verification failed for @%s: %s", label, exc)
+                warnings.append(f"Failed to verify @{label}: {exc}")
+                continue
+            result_dict, paper_warnings = outcome
+            verified_results.append(result_dict)
+            warnings.extend(paper_warnings)
+
+        if not verified_results and first_error is not None:
+            raise first_error
 
         ranked = sorted(
             verified_results,
@@ -648,4 +718,5 @@ Instructions:
             "papers_verified": len(ranked),
             "not_found": not_found,
             "results": ranked,
+            "warnings": warnings,
         }

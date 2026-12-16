@@ -12,6 +12,7 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 - **Citation Finder:** Two-stage manuscript helper (`/citations`) to screen indexed papers for a draft claim, review/select candidates, and verify verbatim quotes with page numbers.
 
 ### Planned
+- **Claim Checker ([CLAIM_CHECKER_SPEC.md](CLAIM_CHECKER_SPEC.md)):** Verify a draft claim against 1–10 selected `Read` papers (highlights + full PDF text) on a `-3` to `+3` support/contradiction scale with multi-section quotes (`/claim-checker`, scheduled after the current code audit).
 - **Citation Finder Live Progress:** Stream real-time batch and paper completion updates to the frontend during screening and verification.
 - **Concept Hubs & Research Gaps:** Browse `02-Concepts/` topic backlinks and `03-Research-Gaps/` contrasting-evidence summaries directly in the web UI.
 
@@ -60,6 +61,7 @@ flowchart LR
 - **[AGENTS.md](AGENTS.md)** — Root instructions and invariants for coding agents.
 - **[frontend/AGENTS.md](frontend/AGENTS.md)** — Angular-specific coding rules for agents.
 - **[CODE_AUDIT.md](CODE_AUDIT.md)** — Active 4-phase code audit and refactoring roadmap.
+- **[CLAIM_CHECKER_SPEC.md](CLAIM_CHECKER_SPEC.md)** — Planned Claim Checker feature spec and post-audit implementation plan.
 - **[CHANGELOG.md](CHANGELOG.md)** — Release history across backend, frontend, and Chrome extension.
 - **[extension/README.md](extension/README.md)** — Local Chrome extension features, architecture, and unpacked install guide.
 - **[deploy/README.md](deploy/README.md)** — Background local release setup (`systemd --user` + Caddy `*.localhost`).

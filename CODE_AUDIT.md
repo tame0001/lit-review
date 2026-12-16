@@ -18,6 +18,7 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Bug 1.12 (non-atomic writes to Dropbox-backed vault and state files) has been resolved and removed via `atomic_io.atomic_write_text()` (temp file + `fsync` + `os.replace()`) across notes, `research_focus.json`, and `.sync_state.json`, plus per-note and focus-config `threading.Lock` guards.
 >   - Item 2.1 (Citation Finder service wiring: duplicate `ZoteroService` with lazy-init race and split `LLMService` concurrency semaphores) has been resolved and removed by sharing `get_llm_service()` and `get_zotero_service()` in `get_citation_service()`, supporting per-call `model` overrides in `LLMService.chat_json()`, and adding double-checked locking to `CitationService._get_zotero()`.
 >   - Item 2.2 (blocking requests & wave `time.sleep(60)` in Citation Finder and Sync) has been mitigated via Option A: elapsed-aware wave pacing (`_run_in_waves`) in `CitationService` and non-blocking `409 Conflict` in-flight locks on `POST /api/sync` and `POST /api/sync/citations` (SSE progress streaming deferred unless needed later).
+>   - Item 2.3 (single failure aborting delta sync, Stage 1 screening, and Stage 2 verification, plus swallowed PDF exceptions) has been resolved and removed via per-item error isolation + `failed_keys` retry persistence in `SyncService.sync_all_changes()`, per-item outcome isolation with `warnings` + PDF error logging in `CitationService`, and re-raising on total failure.
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
@@ -30,14 +31,6 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 ---
 
 ## Phase 2: Backend Architecture, Error Handling, and Endpoints
-
-### 2.3 🆕 Single failure aborts whole batch in delta sync, Stage 1 screening, and Stage 2 verification
-- **Files:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L236-L243), [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L333-L338), [citation_service.py](file:///home/tam/github/lit-review/backend/app/services/citation_service.py#L602-L607)
-- **Issues:**
-  - `sync_all_changes()` loops over `sync_paper()` with no per-item `try/except`: one bad paper aborts the sync, `_save_state()` never runs, and every subsequent sync retries the same failing batch.
-  - `screen_citations()` and `verify_citations()` run via `llm.run_parallel()` where `future.result()` re-raises the first error: if 1 of 20 selected papers returns malformed JSON or times out, all 19 completed results are discarded.
-  - Meanwhile, `_verify_single_paper()` (`citation_service.py:422-423`) silently swallows all Zotero/PDF exceptions (`except Exception: full_text = None`) without logging or surfacing a warning.
-- **Fix direction:** Collect per-item/per-batch errors and return partial results + warnings/errors instead of aborting everything; log PDF fetch failures explicitly.
 
 ### 2.4 Error mapping in `sync.py` and `citations.py` routers is incomplete or misleading
 - **Files:** [sync.py](file:///home/tam/github/lit-review/backend/app/routers/sync.py#L16-L62), [citations.py](file:///home/tam/github/lit-review/backend/app/routers/citations.py#L17-L40)
