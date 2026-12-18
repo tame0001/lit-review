@@ -1,6 +1,7 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
@@ -29,7 +30,7 @@ export interface HistogramBin {
   selector: 'app-reading-queue',
   imports: [
     DecimalPipe,
-    FormsModule,
+    ReactiveFormsModule,
     RouterLink,
     MatButtonModule,
     MatCardModule,
@@ -50,10 +51,30 @@ export class ReadingQueue implements OnInit {
   private readonly api = inject(ApiClient);
   private readonly snackBar = inject(MatSnackBar);
 
+  private lastSyncVersion = this.api.syncVersion();
+
+  protected readonly filterForm = new FormGroup({
+    searchQuery: new FormControl('', { nonNullable: true }),
+    statusFilter: new FormControl<'all' | 'unread' | 'read'>('unread', { nonNullable: true }),
+    collectionFilter: new FormControl('', { nonNullable: true }),
+    tagFilter: new FormControl('', { nonNullable: true }),
+    llmFilter: new FormControl<'all' | 'analyzed' | 'unanalyzed'>('all', { nonNullable: true }),
+  });
+
   constructor() {
+    this.filterForm.valueChanges.pipe(takeUntilDestroyed()).subscribe((val) => {
+      this.searchQuery.set(val.searchQuery ?? '');
+      this.statusFilter.set(val.statusFilter ?? 'unread');
+      this.collectionFilter.set(val.collectionFilter ?? '');
+      this.tagFilter.set(val.tagFilter ?? '');
+      this.llmFilter.set(val.llmFilter ?? 'all');
+      this.resetPage();
+    });
+
     effect(() => {
       const version = this.api.syncVersion();
-      if (version > 0) {
+      if (version !== this.lastSyncVersion) {
+        this.lastSyncVersion = version;
         untracked(() => this.loadData());
       }
     });
@@ -78,15 +99,15 @@ export class ReadingQueue implements OnInit {
   protected readonly pageSize = signal(25);
 
   protected readonly unreadPapers = computed(() =>
-    this.papers().filter((p) => p.status === 'unread')
+    this.papers().filter((p) => p.status === 'unread'),
   );
 
   protected readonly unreadCount = computed(() => this.unreadPapers().length);
   protected readonly readCount = computed(
-    () => this.papers().filter((p) => p.status === 'read').length
+    () => this.papers().filter((p) => p.status === 'read').length,
   );
   protected readonly analyzedCount = computed(
-    () => this.papers().filter((p) => p.llm_analyzed).length
+    () => this.papers().filter((p) => p.llm_analyzed).length,
   );
 
   protected readonly availableTags = computed(() => {
@@ -132,9 +153,7 @@ export class ReadingQueue implements OnInit {
     const tag = this.tagFilter();
     const llm = this.llmFilter();
     const binId = this.selectedBinId();
-    const activeBin = binId
-      ? this.unreadHistogram().find((b) => b.id === binId) ?? null
-      : null;
+    const activeBin = binId ? (this.unreadHistogram().find((b) => b.id === binId) ?? null) : null;
 
     return this.papers()
       .filter((p) => {
@@ -173,7 +192,9 @@ export class ReadingQueue implements OnInit {
 
     this.api.getCollections().subscribe({
       next: (cols) => this.collections.set(cols),
-      error: () => {},
+      error: (err: unknown) => {
+        console.warn('Could not load Zotero collections.', err);
+      },
     });
 
     this.api.getPapers({ limit: 2000 }).subscribe({
@@ -184,7 +205,7 @@ export class ReadingQueue implements OnInit {
       error: (err) => {
         this.error.set(
           err?.error?.detail ||
-            'Could not connect to the backend API (http://localhost:8000). Make sure the backend server is running.'
+            'Could not connect to the backend API. Make sure the backend server is running.',
         );
         this.loading.set(false);
       },
@@ -206,13 +227,14 @@ export class ReadingQueue implements OnInit {
   }
 
   clearFilters(): void {
-    this.searchQuery.set('');
-    this.statusFilter.set('all');
-    this.collectionFilter.set('');
-    this.tagFilter.set('');
-    this.llmFilter.set('all');
+    this.filterForm.setValue({
+      searchQuery: '',
+      statusFilter: 'all',
+      collectionFilter: '',
+      tagFilter: '',
+      llmFilter: 'all',
+    });
     this.selectedBinId.set(null);
-    this.pageIndex.set(0);
   }
 
   adjustBonus(paper: PaperSummary, delta: number): void {
@@ -228,8 +250,8 @@ export class ReadingQueue implements OnInit {
           list.map((item) =>
             item.citekey === paper.citekey
               ? { ...item, manual_bonus: res.manual_bonus, priority_score: res.priority_score }
-              : item
-          )
+              : item,
+          ),
         );
         this.updatingCitekey.set(null);
       },

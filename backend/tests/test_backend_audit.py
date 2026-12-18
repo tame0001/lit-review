@@ -7,8 +7,16 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
+import httpx2
 
 from app.atomic_io import atomic_write_text
+from app.config import Settings
+from app.exceptions import (
+    LLMBadResponseError,
+    LLMUnavailableError,
+    ZoteroUnavailableError,
+)
+from app.services.scite_service import SciteService
 
 from app.dependencies import (
     get_index_service,
@@ -982,7 +990,9 @@ class TestIndexAndRouters(unittest.TestCase):
         app.dependency_overrides[get_index_service] = lambda: self.idx
         app.dependency_overrides[get_zotero_service] = lambda: MagicMock()
         app.dependency_overrides[get_sync_service] = lambda: MagicMock(spec=SyncService)
-        app.dependency_overrides[get_llm_service] = lambda: LLMService(api_key=None)
+        app.dependency_overrides[get_llm_service] = lambda: LLMService(
+            api_key="test-key"
+        )
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -1307,3 +1317,239 @@ class TestIndexAndRouters(unittest.TestCase):
         }
         after_err = self.client.post("/api/sync")
         self.assertEqual(after_err.status_code, 200)
+
+    def test_sync_router_centralized_error_mapping(self):
+        sync_mock = MagicMock(spec=SyncService)
+        app.dependency_overrides[get_sync_service] = lambda: sync_mock
+        app.dependency_overrides[get_llm_service] = lambda: MagicMock(spec=LLMService)
+
+        sync_mock.sync_all_changes.side_effect = ZoteroUnavailableError(
+            "Cloud client unavailable."
+        )
+        self.assertEqual(self.client.post("/api/sync").status_code, 503)
+
+        sync_mock.sync_paper.side_effect = httpx2.ReadTimeout("zotero timeout")
+        self.assertEqual(self.client.post("/api/sync/K1").status_code, 504)
+
+        sync_mock.analyze_paper.side_effect = LLMUnavailableError(
+            "Missing GENAI_API_KEY"
+        )
+        self.assertEqual(self.client.post("/api/sync/K1/analyze").status_code, 503)
+
+        sync_mock.analyze_paper.side_effect = LLMBadResponseError("Invalid JSON")
+        self.assertEqual(self.client.post("/api/sync/K1/analyze").status_code, 502)
+
+        req = httpx2.Request(
+            "POST", "https://genai.rcac.purdue.edu/api/chat/completions"
+        )
+        rate_resp = httpx2.Response(429, request=req, text="Too Many Requests")
+        sync_mock.analyze_paper.side_effect = httpx2.HTTPStatusError(
+            "429 Too Many Requests", request=req, response=rate_resp
+        )
+        self.assertEqual(self.client.post("/api/sync/K1/analyze").status_code, 503)
+
+    def test_llm_extract_json_parse_rating_and_transient_retries(self):
+        # Greedy regex would span across the two {...} blocks and fail JSON decoding
+        multi = 'Here is prose {"noise": 1} and then {"matches": [{"citekey": "a"}]} trailing {"extra": 2}'
+        self.assertEqual(LLMService._extract_json_object(multi), {"noise": 1})
+        fenced = 'Sure:\n```json\n{"rating": "4/5", "rationale": "Strong fit"}\n```\nNote {ignored}'
+        self.assertEqual(
+            LLMService._extract_json_object(fenced),
+            {"rating": "4/5", "rationale": "Strong fit"},
+        )
+        with self.assertRaises(LLMBadResponseError):
+            LLMService._extract_json_object("No JSON object here.")
+
+        self.assertEqual(LLMService._parse_rating("4/5"), 4)
+        self.assertEqual(LLMService._parse_rating("3.6 out of 5"), 4)
+        self.assertEqual(LLMService._parse_rating(9), 5)
+        self.assertEqual(LLMService._parse_rating("invalid"), 0)
+        self.assertEqual(LLMService._parse_rating(True), 0)
+
+        llm = LLMService(api_key="test-key")
+        req = httpx2.Request("POST", f"{llm.BASE_URL}/chat/completions")
+        err_503 = httpx2.Response(503, request=req, text="Service Unavailable")
+        ok_resp = httpx2.Response(
+            200,
+            request=req,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"rating": "4/5", "matched_focus": "AI", "rationale": "Good"}'
+                        }
+                    }
+                ]
+            },
+        )
+        with (
+            patch.object(
+                llm.client,
+                "post",
+                side_effect=[
+                    httpx2.ReadTimeout("timeout"),
+                    httpx2.HTTPStatusError("503", request=req, response=err_503),
+                    ok_resp,
+                ],
+            ) as mock_post,
+            patch("app.services.llm_service.time.sleep") as mock_sleep,
+        ):
+            scored = llm.score_paper_relevance(
+                "Paper", "Abstract", [{"title": "AI", "description": "desc"}]
+            )
+
+        self.assertEqual(mock_post.call_count, 3)
+        self.assertEqual(mock_sleep.call_count, 2)
+        self.assertEqual(scored["relevance_score"], 40.0)
+
+    def test_scite_snippet_skip_and_sync_analyze_happy_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            idx = IndexService(root / "index.db")
+
+            with patch("app.services.scite_service.settings") as mock_scite_settings:
+                mock_scite_settings.scite_api_key = None
+                scite_no_key = SciteService(api_key=None)
+            with patch.object(scite_no_key.client, "get") as mock_get:
+                self.assertEqual(
+                    scite_no_key.get_contrasting_snippets("10.1000/test"), []
+                )
+                mock_get.assert_not_called()
+
+            zot = MagicMock()
+            zot.get_paper_metadata.return_value = {
+                "key": "KH1",
+                "citekey": "happy2025",
+                "title": "Happy Sync Paper",
+                "authors": ["Ada Lovelace"],
+                "year": 2025,
+                "doi": "10.1000/happy",
+                "abstract": "Important findings about crops.",
+                "tags": ["crop-yield"],
+                "collections": [],
+            }
+            zot.get_pdf_annotations.return_value = [
+                {
+                    "key": "AN1",
+                    "category": "finding",
+                    "text": "Yield improved by 12%.",
+                    "page": 4,
+                    "deep_link": "zotero://open-pdf/library/items/PDF1?page=4",
+                    "comment": "",
+                }
+            ]
+            zot.get_pdf_full_text.side_effect = [None, "X" * 600]
+
+            scite = MagicMock()
+            scite.get_tallies.return_value = {
+                "supporting": 3,
+                "contrasting": 1,
+                "mentioning": 2,
+                "total": 6,
+            }
+            scite.get_contrasting_snippets.return_value = [
+                {
+                    "citing_doi": "10.1000/critic",
+                    "citing_title": "Critical Followup",
+                    "snippet": "Only observed in dry years.",
+                }
+            ]
+
+            sync = SyncService(
+                zotero_service=zot,
+                scite_service=scite,
+                obsidian_service=obs,
+                index_service=idx,
+                state_path=root / ".sync_state.json",
+            )
+            created = sync.sync_paper("KH1", force=False)
+            self.assertEqual(created["status"], "created")
+            self.assertEqual(created["highlights"], 1)
+            scite.get_contrasting_snippets.assert_called_once_with("10.1000/happy")
+
+            # Re-sync without force reuses tallies and skips Scite snippets while preserving them in Obsidian
+            scite.get_tallies.reset_mock()
+            scite.get_contrasting_snippets.reset_mock()
+            updated = sync.sync_paper("KH1", force=False)
+            self.assertEqual(updated["status"], "updated")
+            scite.get_tallies.assert_not_called()
+            scite.get_contrasting_snippets.assert_not_called()
+            note_after_resync = obs.get_literature_note("happy2025")
+            assert note_after_resync is not None
+            self.assertIn("Disputed by Critical Followup", note_after_resync["content"])
+
+            # Analyze happy path: abstract fallback first, then skip, then force with full-text
+            mock_llm = MagicMock()
+            mock_llm.analyze_paper_content.return_value = {
+                "relevance_score": 40.0,
+                "matched_focus": "Crops",
+                "rationale": "Direct match.",
+                "method_of_study": "Field trial.",
+                "key_findings": ["12% higher yield"],
+                "limitations": ["Single site"],
+            }
+            analyzed = sync.analyze_paper(
+                "KH1", llm=mock_llm, research_focuses=[{"title": "Crops"}], force=False
+            )
+            self.assertEqual(analyzed["status"], "analyzed")
+            self.assertEqual(analyzed["llm_source"], "abstract")
+
+            skipped = sync.analyze_paper(
+                "KH1", llm=mock_llm, research_focuses=[{"title": "Crops"}], force=False
+            )
+            self.assertEqual(skipped["status"], "skipped_already_analyzed")
+
+            forced = sync.analyze_paper(
+                "KH1", llm=mock_llm, research_focuses=[{"title": "Crops"}], force=True
+            )
+            self.assertEqual(forced["status"], "analyzed")
+            self.assertEqual(forced["llm_source"], "full-text")
+
+    def test_zotero_refresh_connection_status_logging_and_thread_safety(self):
+        zot = ZoteroService.__new__(ZoteroService)
+        zot.prefer_local = True
+        zot.is_local_available = False
+        zot.active_mode = "cloud"
+        ok_resp = MagicMock(status_code=200)
+        zot.http_client = MagicMock()
+        zot.http_client.get.return_value = ok_resp
+
+        with self.assertLogs("app.services.zotero_service", level="INFO"):
+            status = zot.refresh_connection_status()
+        self.assertEqual(status, {"mode": "local", "local_available": True})
+        self.assertTrue(zot.is_local_available)
+        self.assertEqual(zot.active_mode, "local")
+
+    def test_patch_research_focus_active_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_settings = Settings()
+            temp_settings.research_focus_path = Path(tmp) / "research_focus.json"
+            temp_settings.add_research_focus("Remote Sensing", "Crop stress")
+
+            with patch("app.routers.config.settings", temp_settings):
+                toggled = self.client.patch(
+                    "/api/config/research-focuses/remote-sensing",
+                    json={"active": False},
+                )
+                self.assertEqual(toggled.status_code, 200)
+                focuses = toggled.json()["focuses"]
+                self.assertEqual(len(focuses), 1)
+                self.assertFalse(focuses[0]["active"])
+                self.assertEqual(
+                    temp_settings.get_research_focuses(active_only=True)["focuses"],
+                    [],
+                )
+
+                re_enabled = self.client.patch(
+                    "/api/config/research-focuses/remote-sensing",
+                    json={"active": True},
+                )
+                self.assertEqual(re_enabled.status_code, 200)
+                self.assertTrue(re_enabled.json()["focuses"][0]["active"])
+
+                missing = self.client.patch(
+                    "/api/config/research-focuses/unknown-id",
+                    json={"active": False},
+                )
+                self.assertEqual(missing.status_code, 404)

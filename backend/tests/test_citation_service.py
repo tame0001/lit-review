@@ -14,6 +14,11 @@ from app.dependencies import (
     get_obsidian_service,
     get_zotero_service,
 )
+from app.exceptions import (
+    InvalidCitekeyError,
+    LLMBadResponseError,
+    LLMUnavailableError,
+)
 from app.main import app
 from app.services.citation_service import CitationService
 from app.services.index_service import IndexService
@@ -294,8 +299,13 @@ Great empirical paper for Section 2.
             ]
         }
 
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.return_value = None
         service = CitationService(
-            index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
         )
         result = service.screen_citations(
             "Smallholder farmers face digital literacy barriers.",
@@ -315,8 +325,13 @@ Great empirical paper for Section 2.
 
     def test_screen_citations_rejects_empty_claim(self):
         mock_llm = MagicMock()
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.return_value = None
         service = CitationService(
-            index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
         )
         with self.assertRaises(ValueError):
             service.screen_citations("   ")
@@ -362,8 +377,13 @@ Great empirical paper for Section 2.
         mock_llm.run_parallel.side_effect = fake_parallel
         mock_llm.chat_json.return_value = {"matches": []}
 
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.return_value = None
         service = CitationService(
-            index_service=self.idx, obsidian_service=self.obs, llm_service=mock_llm
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
         )
         with (
             patch(
@@ -432,7 +452,10 @@ Great empirical paper for Section 2.
 
         self.assertEqual(parsed, {"matches": []})
         self.assertEqual(mock_post.call_count, 2)
-        mock_sleep.assert_called_once_with(20.0)
+        mock_sleep.assert_called_once()
+        delay = mock_sleep.call_args.args[0]
+        self.assertGreaterEqual(delay, 15.0)
+        self.assertLessEqual(delay, 20.0)
 
     def test_llm_chat_json_supports_per_call_model_override(self):
         llm = LLMService(model="qwen3.8:27b", api_key="test-key")
@@ -1019,7 +1042,7 @@ class TestCitationRouter(unittest.TestCase):
         self.assertEqual(r2.status_code, 422)
 
     def test_error_mapping_for_upstream_failures(self):
-        self.mock_service.screen_citations.side_effect = RuntimeError(
+        self.mock_service.screen_citations.side_effect = LLMUnavailableError(
             "Missing GENAI_API_KEY"
         )
         self.assertEqual(
@@ -1037,12 +1060,24 @@ class TestCitationRouter(unittest.TestCase):
             504,
         )
 
-        self.mock_service.verify_citations.side_effect = ValueError("Invalid JSON")
+        self.mock_service.verify_citations.side_effect = LLMBadResponseError(
+            "Invalid JSON"
+        )
         self.assertEqual(
             self.client.post(
                 "/api/citations/verify", json={"claim": "Test", "paper_keys": ["K1"]}
             ).status_code,
             502,
+        )
+
+        self.mock_service.verify_citations.side_effect = InvalidCitekeyError(
+            "Invalid citekey: '../bad'"
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/citations/verify", json={"claim": "Test", "paper_keys": ["K1"]}
+            ).status_code,
+            400,
         )
 
         req = httpx2.Request(
@@ -1062,6 +1097,13 @@ class TestCitationRouter(unittest.TestCase):
             ).status_code,
             503,
         )
+
+        # Generic internal RuntimeError is NOT misclassified as 503 and does not leak details
+        self.mock_service.screen_citations.side_effect = RuntimeError("internal bug")
+        err_client = TestClient(app, raise_server_exceptions=False)
+        err_resp = err_client.post("/api/citations/screen", json={"claim": "Test"})
+        self.assertEqual(err_resp.status_code, 500)
+        self.assertNotIn("internal bug", err_resp.text)
 
     def test_get_citation_service_shares_llm_and_zotero_singletons(self):
         factories = (

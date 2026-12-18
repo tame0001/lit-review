@@ -206,6 +206,13 @@
   line-height: 1.6;
 }
 
+.entry-subheading {
+  margin: 0.5rem 0 0.1rem;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--mat-sys-on-surface);
+}
+
 .deep-link {
   margin-left: 0.35rem;
   color: var(--mat-sys-primary);

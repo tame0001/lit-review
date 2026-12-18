@@ -79,6 +79,24 @@ class Settings:
             remaining = [f for f in focuses if f.get("id") != focus_id]
             return self._save_research_focuses(remaining)
 
+    def set_research_focus_active(
+        self, focus_id: str, active: bool
+    ) -> dict[str, Any] | None:
+        """Toggle a research focus's active state by ID; return None if not found."""
+        with self._focus_lock:
+            focuses = self.get_research_focuses()["focuses"]
+            found = False
+            updated: list[dict[str, Any]] = []
+            for entry in focuses:
+                if entry.get("id") == focus_id:
+                    updated.append({**entry, "active": bool(active)})
+                    found = True
+                else:
+                    updated.append(entry)
+            if not found:
+                return None
+            return self._save_research_focuses(updated)
+
     @property
     def zotero_api_key(self) -> str | None:
         return keyring.get_password(KEYRING_SERVICE_NAME, "ZOTERO_API_KEY")

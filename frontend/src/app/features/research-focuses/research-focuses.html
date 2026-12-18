@@ -12,37 +12,23 @@
   <mat-card appearance="outlined">
     <mat-card-content>
       <h2 class="section-heading">Add or Update Research Focus</h2>
-      <form class="focus-form" (ngSubmit)="addFocus()">
+      <form class="focus-form" [formGroup]="focusForm" (ngSubmit)="addFocus()">
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="title-field">
           <mat-label>Topic Title (min 3 chars)</mat-label>
-          <input
-            matInput
-            name="title"
-            required
-            minlength="3"
-            placeholder="e.g. Hyperspectral Crop Stress"
-            [ngModel]="newTitle()"
-            (ngModelChange)="newTitle.set($event)"
-          />
+          <input matInput formControlName="title" placeholder="e.g. Hyperspectral Crop Stress" />
         </mat-form-field>
 
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="desc-field">
           <mat-label>Description / Guiding Questions</mat-label>
           <textarea
             matInput
-            name="description"
+            formControlName="description"
             rows="2"
             placeholder="Key methods, datasets, or research questions..."
-            [ngModel]="newDescription()"
-            (ngModelChange)="newDescription.set($event)"
           ></textarea>
         </mat-form-field>
 
-        <button
-          matButton="filled"
-          type="submit"
-          [disabled]="saving() || newTitle().trim().length < 3"
-        >
+        <button matButton="filled" type="submit" [disabled]="saving() || !canSubmit()">
           <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">add</mat-icon>
           <span>{{ saving() ? 'Saving...' : 'Save Focus' }}</span>
         </button>
@@ -73,28 +59,42 @@
   } @else {
     <div class="focuses-grid">
       @for (focus of focuses(); track focus.id) {
-        <mat-card appearance="outlined" class="focus-card">
+        <mat-card appearance="outlined" class="focus-card" [class.is-inactive]="!focus.active">
           <mat-card-content>
             <div class="focus-row">
               <div class="focus-info">
                 <div class="focus-title-row">
                   <h3 class="focus-title">{{ focus.title }}</h3>
                   <span class="focus-id">{{ focus.id }}</span>
+                  <span class="focus-status" [class.is-active]="focus.active">
+                    {{ focus.active ? 'Active' : 'Paused' }}
+                  </span>
                 </div>
                 @if (focus.description) {
                   <p class="focus-desc">{{ focus.description }}</p>
                 }
               </div>
 
-              <button
-                matIconButton
-                type="button"
-                aria-label="Remove focus"
-                [disabled]="deletingId() === focus.id"
-                (click)="removeFocus(focus.id)"
-              >
-                <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">delete</mat-icon>
-              </button>
+              <div class="focus-actions">
+                <mat-slide-toggle
+                  [checked]="focus.active"
+                  [disabled]="togglingId() === focus.id"
+                  [attr.aria-label]="'Toggle active state for ' + focus.title"
+                  (change)="toggleFocusActive(focus, $event.checked)"
+                >
+                  {{ focus.active ? 'Active' : 'Paused' }}
+                </mat-slide-toggle>
+
+                <button
+                  matIconButton
+                  type="button"
+                  aria-label="Remove focus"
+                  [disabled]="deletingId() === focus.id"
+                  (click)="removeFocus(focus.id)"
+                >
+                  <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">delete</mat-icon>
+                </button>
+              </div>
             </div>
           </mat-card-content>
         </mat-card>

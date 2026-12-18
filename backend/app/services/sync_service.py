@@ -176,6 +176,9 @@ class SyncService:
 
         if scite_metrics is None:
             scite_metrics = self.scite.get_tallies(paper.get("doi"))
+            fetched_fresh_scite = True
+        else:
+            fetched_fresh_scite = False
 
         priority_scores = None
         if existing_note and "priority_score" in existing_meta:
@@ -197,8 +200,10 @@ class SyncService:
 
         contrasting_snippets = (
             self.scite.get_contrasting_snippets(paper.get("doi"))
-            if scite_metrics.get("contrasting", 0) > 0 and paper.get("doi")
-            else []
+            if (fetched_fresh_scite or force)
+            and scite_metrics.get("contrasting", 0) > 0
+            and paper.get("doi")
+            else None
         )
 
         note_path = self.obs.create_or_update_literature_note(
@@ -317,6 +322,7 @@ class SyncService:
             and "scite_total_citations" in existing_meta
             and not force
         ):
+            fetched_fresh_scite = False
             scite_metrics = {
                 "supporting": existing_meta.get("scite_supporting", 0),
                 "contrasting": existing_meta.get("scite_contrasting", 0),
@@ -325,6 +331,7 @@ class SyncService:
             }
         else:
             scite_metrics = self.scite.get_tallies(paper.get("doi"))
+            fetched_fresh_scite = True
 
         full_text = self.zot.get_pdf_full_text(paper_key)
         abstract = paper.get("abstract") or ""
@@ -376,8 +383,10 @@ class SyncService:
 
         contrasting_snippets = (
             self.scite.get_contrasting_snippets(paper.get("doi"))
-            if scite_metrics.get("contrasting", 0) > 0 and paper.get("doi")
-            else []
+            if (fetched_fresh_scite or force)
+            and scite_metrics.get("contrasting", 0) > 0
+            and paper.get("doi")
+            else None
         )
 
         note_path = self.obs.create_or_update_literature_note(

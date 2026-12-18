@@ -20,6 +20,7 @@ Features Implemented:
 3. Note Querying & Search: get_literature_note(), list_all_notes()
 """
 
+import logging
 import re
 import threading
 from datetime import datetime, timezone
@@ -28,12 +29,15 @@ from typing import Any, cast
 import frontmatter
 from ..atomic_io import atomic_write_text
 from ..config import settings
+from ..exceptions import InvalidCitekeyError
 from .index_service import normalize_doi, normalize_title
 from .scoring import (
     calculate_priority_score,
     parse_optional_year,
     resolve_relevance_score,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ObsidianService:
@@ -76,12 +80,14 @@ class ObsidianService:
             or any(c in citekey for c in self._FORBIDDEN_FILENAME_CHARS)
             or ".." in citekey
         ):
-            raise ValueError(f"Invalid citekey: {citekey!r}")
+            raise InvalidCitekeyError(f"Invalid citekey: {citekey!r}")
         safe_stem = citekey.replace(":", "-")
         lit_root = self.lit_dir.resolve()
         note_path = (lit_root / f"@{safe_stem}.md").resolve()
         if not note_path.is_relative_to(lit_root):
-            raise ValueError(f"Citekey escapes literature directory: {citekey!r}")
+            raise InvalidCitekeyError(
+                f"Citekey escapes literature directory: {citekey!r}"
+            )
         return note_path
 
     @staticmethod
@@ -173,8 +179,8 @@ class ObsidianService:
                 if cleaned:
                     return cleaned
         except Exception as e:
-            print(
-                f"Warning: Could not read existing personal notes from {file_path}: {e}"
+            logger.warning(
+                "Could not read existing personal notes from %s: %s", file_path, e
             )
         return None
 
@@ -224,14 +230,14 @@ class ObsidianService:
             "contrasting": 0,
             "mentioning": 0,
         }
-        contrasting_snippets = contrasting_snippets or []
 
         with self._note_lock(file_path):
             # Preserve existing user handwritten notes if file already exists
             existing_personal_notes = self._extract_existing_personal_notes(file_path)
 
-            # Preserve existing LLM status/section if re-syncing highlights without re-running LLM
+            # Preserve existing LLM status/section and contrasting snippets if re-syncing without re-fetching
             existing_llm_section: str | None = None
+            existing_contrasting_section: str | None = None
             existing_llm_meta: dict[str, Any] = {}
             if file_path.exists():
                 try:
@@ -266,6 +272,15 @@ class ObsidianService:
                     )
                     if llm_match:
                         existing_llm_section = llm_match.group(1).strip()
+                    contrasting_match = re.search(
+                        r"(## ⚖️ Scite\.ai Contrasting Evidence.*?)(?=\n## |\Z)",
+                        existing_post.content,
+                        re.DOTALL,
+                    )
+                    if contrasting_match:
+                        existing_contrasting_section = contrasting_match.group(
+                            1
+                        ).strip()
                 except Exception:
                     pass
 
@@ -439,6 +454,8 @@ class ObsidianService:
                         f'- **Disputed by {c_title}:**\n  > "{snippet}"'
                     )
                 body_sections.append("")
+            elif contrasting_snippets is None and existing_contrasting_section:
+                body_sections.append(existing_contrasting_section + "\n")
 
             # LLM Structured Analysis (separated from user highlights)
             if llm_insights is not None:

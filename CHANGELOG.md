@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **RIS Paper Screening CLI:** Added `RisScreeningService` (`backend/app/services/ris_screening_service.py`), thread-safe `SlidingWindowRateLimiter` in `LLMService`, CLI runner (`scripts/screen_ris.py`, `make screen-ris`), and offline unit tests (`backend/tests/test_ris_screening_service.py`) to screen `.ris` exports against a research theme using Purdue GenAI (`gemma4:26b-a4b`) with upfront no-abstract rejection, dynamic batch packing (`--rpm`, `--workers`, `--dry-run`, `--limit`), automatic missing-ID repair passes, JSONL checkpointing (`--resume`), and atomic `.txt` (DOI with title fallback) plus lossless `.ris` exports for `related`, `uncertain`, `unrelated`, `rejected_no_abstract`, and `failed` groups.
+- **Research Focus Activation Toggle:** Added `PATCH /api/config/research-focuses/{focus_id}` and UI `mat-slide-toggle` controls to pause or reactivate research focuses without deleting them.
+- **Frontend Feature Tests:** Added Vitest unit tests for `ReadingQueue`, `PaperDetail`, `ResearchFocuses`, and `CitationFinder`.
+
 ### Fixed
 
 - **Zotero Annotations:** Pre-fetch local Zotero annotations once per batch sync/analysis run instead of per paper, and update the corresponding backend unit tests.
@@ -23,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Citation Service Wiring:** Inject shared `get_llm_service()` and `get_zotero_service()` singletons into `get_citation_service()`, add per-call `model` override support to `LLMService.chat_json()`, and guard fallback `CitationService._get_zotero()` lazy initialization with a lock.
 - **Wave Pacing & Sync Guard:** Switch `CitationService` Stage 1/Stage 2 wave delays to elapsed-aware pacing via `_run_in_waves()` and add non-blocking `409 Conflict` in-flight locks to `POST /api/sync` and `POST /api/sync/citations`.
 - **Batch Error Isolation:** Isolate per-paper errors in `SyncService.sync_all_changes()` (saving progress and retrying `failed_keys` on the next sync) and isolate per-batch/per-paper failures plus PDF full-text fallback warnings in `CitationService` Stage 1/Stage 2.
+- **Centralized Error Mapping:** Add domain exceptions in `exceptions.py` with global FastAPI exception handlers in `main.py`, removing ad-hoc and misclassified error catches from `citations.py`, `sync.py`, and `papers.py`.
+- **LLM Robustness & Service Concurrency:** Add jittered backoff retries for transient timeouts/5xx/rate-limits, balanced JSON object extraction, and string-safe rating parsing in `LLMService`; skip redundant Scite snippet fetches when using cached tallies while preserving existing contrasting sections; thread-lock `ZoteroService.refresh_connection_status()` and replace service `print()` calls with `logging`.
+- **Frontend Stability & Modernization:** Set `material-symbols-outlined` globally via `MatIconRegistry`, fix ESLint/Prettier failures, guard concurrent Citation Finder runs / `has_notes` badge / `?key=` links / reactive sync reloads, fix `ReadingQueue` initial double-load and health refresh after Sync, upgrade `PaperDetail` zero-dependency Markdown rendering and reactive `itemKey` resets, add `relevance_score` to `PaperSummary`, lazy-load all routes, adopt `NgOptimizedImage`, and migrate forms to Reactive Forms.
 
 ---
 

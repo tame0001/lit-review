@@ -26,6 +26,10 @@ class ResearchFocusCreateRequest(BaseModel):
     )
 
 
+class ResearchFocusUpdateRequest(BaseModel):
+    active: bool
+
+
 @router.get("/research-focuses", response_model=ResearchFocusListResponse)
 def list_research_focuses(active_only: bool = False):
     """List all active (or all) research focuses stored in research_focus.json."""
@@ -51,3 +55,14 @@ def remove_research_focus(focus_id: str):
             status_code=404, detail=f"Research focus '{focus_id}' not found."
         )
     return ResearchFocusListResponse(**settings.remove_research_focus(focus_id))
+
+
+@router.patch("/research-focuses/{focus_id}", response_model=ResearchFocusListResponse)
+def update_research_focus(focus_id: str, payload: ResearchFocusUpdateRequest):
+    """Toggle whether a research focus is active for LLM scoring."""
+    updated = settings.set_research_focus_active(focus_id, payload.active)
+    if updated is None:
+        raise HTTPException(
+            status_code=404, detail=f"Research focus '{focus_id}' not found."
+        )
+    return ResearchFocusListResponse(**updated)

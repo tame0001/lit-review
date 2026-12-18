@@ -16,7 +16,9 @@ Features Implemented:
 """
 
 import io
+import logging
 import re
+import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -24,6 +26,9 @@ import httpx2
 from pypdf import PdfReader
 from pyzotero import zotero
 from ..config import settings
+from ..exceptions import ZoteroUnavailableError
+
+logger = logging.getLogger(__name__)
 
 
 class ZoteroService:
@@ -59,6 +64,7 @@ class ZoteroService:
         # Connection status tracking
         self.is_local_available: bool = False
         self.active_mode: str = "cloud"
+        self._conn_lock = threading.Lock()
 
         # Initialize cloud client as backup/foundation
         self.cloud_client: zotero.Zotero | None = None
@@ -70,31 +76,41 @@ class ZoteroService:
         # Check local connection and emit status/warning
         self.refresh_connection_status()
 
+    def _get_conn_lock(self) -> threading.Lock:
+        lock = getattr(self, "_conn_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._conn_lock = lock
+        return lock
+
     def refresh_connection_status(self) -> dict[str, Any]:
         """Probe localhost API via httpx2 to determine if Zotero Desktop is active."""
-        if not self.prefer_local:
+        with self._get_conn_lock():
+            if not self.prefer_local:
+                self.is_local_available = False
+                self.active_mode = "cloud"
+                return {"mode": "cloud", "local_available": False}
+
+            try:
+                resp = self.http_client.get(
+                    f"{self.LOCAL_URL}/collections", timeout=1.0
+                )
+                if resp.status_code == 200:
+                    self.is_local_available = True
+                    self.active_mode = "local"
+                    logger.info(
+                        "Connected to Zotero Localhost API (fast, offline-ready)."
+                    )
+                    return {"mode": "local", "local_available": True}
+            except Exception:
+                pass
+
             self.is_local_available = False
             self.active_mode = "cloud"
+            logger.warning(
+                "Localhost API unreachable (Zotero desktop closed?); falling back to Cloud API."
+            )
             return {"mode": "cloud", "local_available": False}
-
-        try:
-            resp = self.http_client.get(f"{self.LOCAL_URL}/collections", timeout=1.0)
-            if resp.status_code == 200:
-                self.is_local_available = True
-                self.active_mode = "local"
-                print(
-                    "✓ [ZoteroService] Connected to Zotero Localhost API (fast, offline-ready)."
-                )
-                return {"mode": "local", "local_available": True}
-        except Exception:
-            pass
-
-        self.is_local_available = False
-        self.active_mode = "cloud"
-        print(
-            "⚠️ [ZoteroService] WARNING: Localhost API unreachable (Zotero desktop closed?). Falling back to Cloud API."
-        )
-        return {"mode": "cloud", "local_available": False}
 
     # -------------------------------------------------------------------------
     # Internal HTTP Dispatcher via httpx2 (Local vs. Cloud)
@@ -148,11 +164,11 @@ class ZoteroService:
                     endpoint, params, max_items=requested_limit
                 )
             except Exception as e:
-                print(f"Local query failed ({e}); falling back to cloud.")
+                logger.warning("Local query failed (%s); falling back to cloud.", e)
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError(
+            raise ZoteroUnavailableError(
                 "Cloud client unavailable: Zotero credentials missing in keyring."
             )
         fetch = self.cloud_client.top if top_only else self.cloud_client.items
@@ -187,7 +203,7 @@ class ZoteroService:
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError(
+            raise ZoteroUnavailableError(
                 "Cloud client unavailable: Zotero credentials missing in keyring."
             )
         fetch = (
@@ -211,7 +227,7 @@ class ZoteroService:
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError("Cloud client unavailable.")
+            raise ZoteroUnavailableError("Cloud client unavailable.")
         return self.cloud_client.everything(self.cloud_client.children(item_key))
 
     # -------------------------------------------------------------------------
@@ -361,7 +377,7 @@ class ZoteroService:
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError(
+            raise ZoteroUnavailableError(
                 "Cloud client unavailable: Zotero credentials missing in keyring."
             )
         return self.cloud_client.item(item_key)
@@ -409,11 +425,13 @@ class ZoteroService:
 
                 return all_items, latest_version
             except Exception as e:
-                print(f"Local delta query failed ({e}); falling back to cloud.")
+                logger.warning(
+                    "Local delta query failed (%s); falling back to cloud.", e
+                )
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError(
+            raise ZoteroUnavailableError(
                 "Cloud client unavailable: Zotero credentials missing in keyring."
             )
 
@@ -473,11 +491,13 @@ class ZoteroService:
                     )
                 return {str(k) for k in versions.keys()}
             except Exception as e:
-                print(f"Local top-key fetch failed ({e}); falling back to cloud.")
+                logger.warning(
+                    "Local top-key fetch failed (%s); falling back to cloud.", e
+                )
                 self.refresh_connection_status()
 
         if not self.cloud_client:
-            raise RuntimeError(
+            raise ZoteroUnavailableError(
                 "Cloud client unavailable: Zotero credentials missing in keyring."
             )
         versions = self.cloud_client.top(format="versions")
@@ -539,13 +559,13 @@ class ZoteroService:
                 elif resp.status_code == 200 and resp.content:
                     pdf_bytes = resp.content
             except Exception as e:
-                print(f"Local PDF fetch failed for {pdf_key}: {e}")
+                logger.warning("Local PDF fetch failed for %s: %s", pdf_key, e)
 
         if pdf_bytes is None and self.cloud_client:
             try:
                 pdf_bytes = self.cloud_client.file(pdf_key)
             except Exception as e:
-                print(f"Cloud PDF fetch failed for {pdf_key}: {e}")
+                logger.warning("Cloud PDF fetch failed for %s: %s", pdf_key, e)
 
         if not pdf_bytes:
             return None
@@ -560,7 +580,7 @@ class ZoteroService:
             full_text = "\n\n".join(pages_text)
             return full_text[:max_chars] if full_text else None
         except Exception as e:
-            print(f"PDF text extraction failed for {pdf_key}: {e}")
+            logger.warning("PDF text extraction failed for %s: %s", pdf_key, e)
             return None
 
     def get_local_annotations_by_pdf(self) -> dict[str, list[dict[str, Any]]] | None:

@@ -12,6 +12,7 @@ export interface PaperSummary {
   collections: string[];
   has_obsidian_note: boolean;
   status: 'read' | 'unread' | string;
+  relevance_score: number;
   priority_score: number;
   manual_bonus: number;
   llm_analyzed: boolean;
@@ -39,6 +40,8 @@ export interface SyncAllResponse {
   new_version: number;
   changed_raw_items: number;
   affected_papers: number;
+  deleted_papers?: number;
+  errors?: { key: string; error: string }[];
 }
 
 export interface BonusUpdateResponse {
@@ -106,6 +109,7 @@ export interface CitationScreenResponse {
   papers_screened: number;
   batches_run: number;
   candidates: CitationCandidate[];
+  warnings?: string[];
 }
 
 export interface CitationQuote {
@@ -133,4 +137,5 @@ export interface CitationVerifyResponse {
   papers_verified: number;
   not_found: string[];
   results: CitationVerifiedPaper[];
+  warnings?: string[];
 }

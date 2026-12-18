@@ -8,10 +8,18 @@ Run locally:
 import os
 from pathlib import Path
 import tomllib
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+import httpx2
 from .config import REPO_ROOT
 from .dependencies import ObsidianDep, ZoteroDep
+from .exceptions import (
+    InvalidCitekeyError,
+    LLMBadResponseError,
+    LLMUnavailableError,
+    ZoteroUnavailableError,
+)
 from .models.schemas import HealthResponse
 from .routers import papers, sync, config, citations
 
@@ -49,6 +57,48 @@ app.include_router(papers.router)
 app.include_router(sync.router)
 app.include_router(config.router)
 app.include_router(citations.router)
+
+
+@app.exception_handler(InvalidCitekeyError)
+def handle_invalid_citekey(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(ZoteroUnavailableError)
+def handle_zotero_unavailable(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(LLMUnavailableError)
+def handle_llm_unavailable(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(LLMBadResponseError)
+def handle_llm_bad_response(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+
+@app.exception_handler(httpx2.TimeoutException)
+def handle_upstream_timeout(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=504, content={"detail": f"Upstream request timed out: {exc}"}
+    )
+
+
+@app.exception_handler(httpx2.HTTPStatusError)
+def handle_upstream_http_status(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, httpx2.HTTPStatusError)
+    status = exc.response.status_code
+    if status == 429 or (status == 400 and "rate limit" in exc.response.text.lower()):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Upstream rate limit reached. Please retry shortly."},
+        )
+    return JSONResponse(
+        status_code=502,
+        content={"detail": f"Upstream request failed (HTTP {status})."},
+    )
 
 
 @app.get("/api/health", tags=["system"])

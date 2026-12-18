@@ -90,10 +90,7 @@ def get_paper_note(
     idx: IndexDep,
 ) -> PaperDetailResponse:
     """Retrieve the parsed Obsidian note (frontmatter + markdown body) for a paper."""
-    try:
-        note = obs.get_literature_note(citekey)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    note = obs.get_literature_note(citekey)
 
     if not note:
         raise HTTPException(
@@ -141,11 +138,8 @@ def update_manual_bonus(
     idx: IndexDep,
 ) -> BonusUpdateResponse:
     """Adjust manual_bonus in an Obsidian note (creating one if needed) and recalculate priority_score."""
-    try:
-        _ensure_note_exists(citekey, obs, idx)
-        result = obs.update_bonus(citekey, payload.manual_bonus)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    _ensure_note_exists(citekey, obs, idx)
+    result = obs.update_bonus(citekey, payload.manual_bonus)
 
     if result is None:
         raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")
@@ -166,11 +160,8 @@ def update_paper_status(
     idx: IndexDep,
 ) -> StatusUpdateResponse:
     """Manually mark a paper as 'read' or 'unread' (creating a note if needed so it persists)."""
-    try:
-        _ensure_note_exists(citekey, obs, idx)
-        updated = obs.update_status(citekey, payload.status)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    _ensure_note_exists(citekey, obs, idx)
+    updated = obs.update_status(citekey, payload.status)
 
     if not updated:
         raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")

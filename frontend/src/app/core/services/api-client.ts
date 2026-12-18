@@ -89,6 +89,13 @@ export class ApiClient {
     );
   }
 
+  setResearchFocusActive(focusId: string, active: boolean): Observable<ResearchFocusListResponse> {
+    return this.http.patch<ResearchFocusListResponse>(
+      `${this.baseUrl}/config/research-focuses/${encodeURIComponent(focusId)}`,
+      { active },
+    );
+  }
+
   getPaperDetail(citekey: string): Observable<PaperDetailResponse> {
     return this.http.get<PaperDetailResponse>(`${this.baseUrl}/papers/${citekey}`);
   }

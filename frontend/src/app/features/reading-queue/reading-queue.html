@@ -21,16 +21,10 @@
         <div class="histogram-header">
           <div>
             <h2 class="card-title">Unread Paper Score Distribution</h2>
-            <p class="card-subtitle">
-              Priority scores for unread papers (click a bar to filter)
-            </p>
+            <p class="card-subtitle">Priority scores for unread papers (click a bar to filter)</p>
           </div>
           @if (selectedBinId()) {
-            <button
-              matButton="text"
-              type="button"
-              (click)="selectedBinId.set(null); resetPage()"
-            >
+            <button matButton="text" type="button" (click)="selectedBinId.set(null); resetPage()">
               Clear bin ({{ selectedBinId() }})
             </button>
           }
@@ -75,25 +69,23 @@
   <!-- Filter Toolbar -->
   <mat-card appearance="outlined" class="filters-card">
     <mat-card-content>
-      <div class="filters-row">
+      <div class="filters-row" [formGroup]="filterForm">
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="search-field">
           <mat-label>Search papers</mat-label>
-          <mat-icon matPrefix fontSet="material-symbols-outlined" aria-hidden="true">search</mat-icon>
+          <mat-icon matPrefix fontSet="material-symbols-outlined" aria-hidden="true"
+            >search</mat-icon
+          >
           <input
             matInput
             type="search"
             placeholder="Title, author, or @citekey..."
-            [ngModel]="searchQuery()"
-            (ngModelChange)="searchQuery.set($event); resetPage()"
+            formControlName="searchQuery"
           />
         </mat-form-field>
 
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="select-field">
           <mat-label>Status</mat-label>
-          <mat-select
-            [ngModel]="statusFilter()"
-            (ngModelChange)="statusFilter.set($event); resetPage()"
-          >
+          <mat-select formControlName="statusFilter">
             <mat-option value="all">All ({{ papers().length }})</mat-option>
             <mat-option value="unread">Unread ({{ unreadCount() }})</mat-option>
             <mat-option value="read">Read ({{ readCount() }})</mat-option>
@@ -102,10 +94,7 @@
 
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="select-field">
           <mat-label>Collection</mat-label>
-          <mat-select
-            [ngModel]="collectionFilter()"
-            (ngModelChange)="collectionFilter.set($event); resetPage()"
-          >
+          <mat-select formControlName="collectionFilter">
             <mat-option value="">All Collections</mat-option>
             @for (col of collections(); track col.key) {
               <mat-option [value]="col.key">{{ col.name }}</mat-option>
@@ -115,7 +104,7 @@
 
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="select-field">
           <mat-label>Tag</mat-label>
-          <mat-select [ngModel]="tagFilter()" (ngModelChange)="tagFilter.set($event); resetPage()">
+          <mat-select formControlName="tagFilter">
             <mat-option value="">All Tags</mat-option>
             @for (tag of availableTags(); track tag) {
               <mat-option [value]="tag">#{{ tag }}</mat-option>
@@ -125,16 +114,14 @@
 
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="select-field">
           <mat-label>LLM</mat-label>
-          <mat-select [ngModel]="llmFilter()" (ngModelChange)="llmFilter.set($event); resetPage()">
+          <mat-select formControlName="llmFilter">
             <mat-option value="all">All</mat-option>
             <mat-option value="analyzed">Analyzed</mat-option>
             <mat-option value="unanalyzed">Not Analyzed</mat-option>
           </mat-select>
         </mat-form-field>
 
-        <button matButton="outlined" type="button" (click)="clearFilters()">
-          Reset
-        </button>
+        <button matButton="outlined" type="button" (click)="clearFilters()">Reset</button>
       </div>
     </mat-card-content>
   </mat-card>
@@ -156,9 +143,7 @@
     </mat-card>
   } @else if (filteredPapers().length === 0) {
     <mat-card appearance="outlined" class="state-card">
-      <mat-card-content>
-        No papers match the current filters.
-      </mat-card-content>
+      <mat-card-content> No papers match the current filters. </mat-card-content>
     </mat-card>
   } @else {
     <!-- Responsive Material Table -->
@@ -167,12 +152,7 @@
         Reading Queue ({{ filteredPapers().length }} papers, sorted by priority score)
       </div>
 
-      <div
-        tabindex="0"
-        role="region"
-        aria-labelledby="queue-table-caption"
-        class="table-wrapper"
-      >
+      <div tabindex="0" role="region" aria-labelledby="queue-table-caption" class="table-wrapper">
         <table mat-table [dataSource]="paginatedPapers()" class="queue-table">
           <!-- Score Column -->
           <ng-container matColumnDef="score" sticky>

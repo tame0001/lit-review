@@ -15,9 +15,12 @@ Feature List:
 4. Caching: Cache API responses locally to minimize redundant requests and respect rate limits.
 """
 
+import logging
 from typing import Any
 import httpx2
 from ..config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class SciteService:
@@ -50,7 +53,7 @@ class SciteService:
                     "total": data.get("total", 0),
                 }
         except Exception as e:
-            print(f"Scite tallies request failed for DOI {doi}: {e}")
+            logger.warning("Scite tallies request failed for DOI %s: %s", doi, e)
 
         return {"supporting": 0, "contrasting": 0, "mentioning": 0, "total": 0}
 
@@ -59,7 +62,7 @@ class SciteService:
         Feature 2: Extract text snippets where other authors disputed or contrasted this paper.
         Requires Scite subscription / API access.
         """
-        if not doi:
+        if not doi or not self.api_key:
             return []
 
         try:
@@ -77,6 +80,8 @@ class SciteService:
                     for c in data.get("citations", [])
                 ]
         except Exception as e:
-            print(f"Scite contrasting snippets request failed for DOI {doi}: {e}")
+            logger.warning(
+                "Scite contrasting snippets request failed for DOI %s: %s", doi, e
+            )
 
         return []

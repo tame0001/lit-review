@@ -1,3 +1,4 @@
+import { NgOptimizedImage } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -9,6 +10,7 @@ import { ApiClient } from './core/services/api-client';
 
 @Component({
   imports: [
+    NgOptimizedImage,
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
@@ -29,6 +31,10 @@ export class App implements OnInit {
   protected readonly syncing = signal(false);
 
   ngOnInit(): void {
+    this.refreshHealth();
+  }
+
+  private refreshHealth(): void {
     this.api.getHealth().subscribe({
       next: (status) => this.health.set(status),
       error: () => this.health.set(null),
@@ -42,12 +48,14 @@ export class App implements OnInit {
     this.api.syncAll(false).subscribe({
       next: (res) => {
         this.syncing.set(false);
+        this.refreshHealth();
         this.snackBar.open(`Synced ${res.affected_papers} paper(s) from Zotero`, 'Close', {
           duration: 3500,
         });
       },
       error: () => {
         this.syncing.set(false);
+        this.refreshHealth();
         this.snackBar.open('Sync failed — check backend & Zotero connection', 'Close', {
           duration: 4500,
         });

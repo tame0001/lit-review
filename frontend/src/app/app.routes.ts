@@ -1,17 +1,28 @@
 import { Routes } from '@angular/router';
-import { PaperDetail } from './features/paper-detail/paper-detail';
-import { ReadingQueue } from './features/reading-queue/reading-queue';
-import { ResearchFocuses } from './features/research-focuses/research-focuses';
 
 export const routes: Routes = [
-  { path: '', component: ReadingQueue, title: 'Reading Queue — Lit Review' },
+  {
+    path: '',
+    loadComponent: () =>
+      import('./features/reading-queue/reading-queue').then((m) => m.ReadingQueue),
+    title: 'Reading Queue — Lit Review',
+  },
   {
     path: 'citations',
     loadComponent: () =>
       import('./features/citation-finder/citation-finder').then((m) => m.CitationFinder),
     title: 'Citation Finder — Lit Review',
   },
-  { path: 'focuses', component: ResearchFocuses, title: 'Research Focuses — Lit Review' },
-  { path: 'papers/:citekey', component: PaperDetail, title: 'Paper Detail — Lit Review' },
+  {
+    path: 'focuses',
+    loadComponent: () =>
+      import('./features/research-focuses/research-focuses').then((m) => m.ResearchFocuses),
+    title: 'Research Focuses — Lit Review',
+  },
+  {
+    path: 'papers/:citekey',
+    loadComponent: () => import('./features/paper-detail/paper-detail').then((m) => m.PaperDetail),
+    title: 'Paper Detail — Lit Review',
+  },
   { path: '**', redirectTo: '' },
 ];

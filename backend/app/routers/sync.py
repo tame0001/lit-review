@@ -70,11 +70,6 @@ def analyze_single_paper(
     ] = False,
 ) -> AnalyzePaperResult:
     """Run relevance scoring and structured LLM extraction for a single paper."""
-    try:
-        return AnalyzePaperResult(
-            **sync.analyze_paper(paper_key=item_key, llm=llm, force=force)
-        )
-    except RuntimeError as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
+    return AnalyzePaperResult(
+        **sync.analyze_paper(paper_key=item_key, llm=llm, force=force)
+    )

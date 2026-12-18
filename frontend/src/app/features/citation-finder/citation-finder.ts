@@ -1,5 +1,15 @@
-import { DestroyRef, Component, OnInit, computed, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import {
+  DestroyRef,
+  Component,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import {
   MatAutocompleteModule,
   MatAutocompleteSelectedEvent,
@@ -23,7 +33,7 @@ import { ApiClient } from '../../core/services/api-client';
 @Component({
   selector: 'app-citation-finder',
   imports: [
-    FormsModule,
+    ReactiveFormsModule,
     MatAutocompleteModule,
     MatButtonModule,
     MatCardModule,
@@ -44,11 +54,17 @@ export class CitationFinder implements OnInit {
   private readonly lastCopyAnnouncements = new Map<string, string>();
   private readonly copyTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+  readonly claimControl = new FormControl('', { nonNullable: true });
+  readonly maxCandidatesControl = new FormControl(20, { nonNullable: true });
+  readonly addPaperControl = new FormControl<PaperSummary | string>('', { nonNullable: true });
+
   readonly claim = signal('');
   readonly maxCandidates = signal(20);
 
   readonly libraryPapers = signal<PaperSummary[]>([]);
   readonly addPaperQuery = signal('');
+
+  private lastSyncVersion = this.api.syncVersion();
 
   readonly isScreening = signal(false);
   readonly screenError = signal<string | null>(null);
@@ -89,6 +105,39 @@ export class CitationFinder implements OnInit {
   });
 
   constructor() {
+    this.claimControl.valueChanges.pipe(takeUntilDestroyed()).subscribe((val) => {
+      this.claim.set(val);
+    });
+
+    this.maxCandidatesControl.valueChanges.pipe(takeUntilDestroyed()).subscribe((val) => {
+      this.onMaxCandidatesChange(val);
+    });
+
+    this.addPaperControl.valueChanges.pipe(takeUntilDestroyed()).subscribe((val) => {
+      this.addPaperQuery.set(typeof val === 'string' ? val : '');
+    });
+
+    effect(() => {
+      const busyScreening = this.isScreening() || this.isVerifying();
+      if (busyScreening) {
+        this.claimControl.disable({ emitEvent: false });
+        this.maxCandidatesControl.disable({ emitEvent: false });
+        this.addPaperControl.disable({ emitEvent: false });
+      } else {
+        this.claimControl.enable({ emitEvent: false });
+        this.maxCandidatesControl.enable({ emitEvent: false });
+        this.addPaperControl.enable({ emitEvent: false });
+      }
+    });
+
+    effect(() => {
+      const version = this.api.syncVersion();
+      if (version !== this.lastSyncVersion) {
+        this.lastSyncVersion = version;
+        untracked(() => this.loadLibraryPapers());
+      }
+    });
+
     this.destroyRef.onDestroy(() => {
       for (const timer of this.copyTimers.values()) {
         clearTimeout(timer);
@@ -98,7 +147,11 @@ export class CitationFinder implements OnInit {
   }
 
   ngOnInit(): void {
-    this.api.getPapers({ limit: 2000 }).subscribe({
+    this.loadLibraryPapers();
+  }
+
+  private loadLibraryPapers(): void {
+    this.api.getPapers({ limit: 10000 }).subscribe({
       next: (papers) => {
         this.libraryPapers.set(papers);
       },
@@ -119,7 +172,7 @@ export class CitationFinder implements OnInit {
 
   screenLibrary(): void {
     const trimmedClaim = this.claim().trim();
-    if (!trimmedClaim || this.isScreening()) {
+    if (!trimmedClaim || this.isScreening() || this.isVerifying()) {
       return;
     }
 
@@ -181,7 +234,7 @@ export class CitationFinder implements OnInit {
         authors: paper.authors,
         year: paper.year,
         priority_score: paper.priority_score,
-        has_notes: paper.has_obsidian_note,
+        has_notes: false,
         score: 0,
         rationale: 'Manually added from library search.',
       };
@@ -194,6 +247,7 @@ export class CitationFinder implements OnInit {
       return next;
     });
     this.addPaperQuery.set('');
+    this.addPaperControl.setValue('', { emitEvent: false });
   }
 
   displayPaperOption(paper: PaperSummary | string | null): string {
@@ -209,7 +263,13 @@ export class CitationFinder implements OnInit {
       .map((candidate) => candidate.key)
       .filter((key) => this.selectedKeys().has(key));
 
-    if (!trimmedClaim || keys.length === 0 || keys.length > 50 || this.isVerifying()) {
+    if (
+      !trimmedClaim ||
+      keys.length === 0 ||
+      keys.length > 50 ||
+      this.isVerifying() ||
+      this.isScreening()
+    ) {
       return;
     }
 

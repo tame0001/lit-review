@@ -1,5 +1,6 @@
 import { DecimalPipe } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
@@ -7,13 +8,18 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { combineLatest } from 'rxjs';
 import { PaperDetailResponse } from '../../core/models/paper.model';
 import { ApiClient } from '../../core/services/api-client';
+import { InlineToken, InlineTokens } from './inline-tokens';
+
+export type { InlineToken };
 
 export interface ParsedLine {
-  kind: 'bullet' | 'sub-bullet' | 'blockquote' | 'paragraph';
+  kind: 'subheading' | 'bullet' | 'sub-bullet' | 'blockquote' | 'paragraph';
+  level?: number;
   label?: string;
-  text: string;
+  tokens: InlineToken[];
   linkLabel?: string;
   linkUrl?: string;
 }
@@ -35,6 +41,7 @@ export interface ParsedSection {
     MatIconModule,
     MatProgressBarModule,
     MatSnackBarModule,
+    InlineTokens,
   ],
   templateUrl: './paper-detail.html',
   styleUrl: './paper-detail.scss',
@@ -43,6 +50,7 @@ export class PaperDetail implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly api = inject(ApiClient);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly destroyRef = inject(DestroyRef);
 
   protected readonly citekey = signal('');
   protected readonly itemKey = signal<string | null>(null);
@@ -56,9 +64,7 @@ export class PaperDetail implements OnInit {
   protected readonly syncingPaper = signal(false);
   protected readonly analyzingPaper = signal(false);
 
-  protected readonly meta = computed<Record<string, unknown>>(
-    () => this.detail()?.metadata ?? {}
-  );
+  protected readonly meta = computed<Record<string, unknown>>(() => this.detail()?.metadata ?? {});
 
   protected readonly title = computed(() => String(this.meta()['title'] ?? this.citekey()));
   protected readonly authors = computed<string[]>(() => {
@@ -68,16 +74,12 @@ export class PaperDetail implements OnInit {
   protected readonly year = computed(() => this.meta()['year'] as number | null);
   protected readonly doi = computed(() => (this.meta()['doi'] as string | null) ?? null);
   protected readonly status = computed(() => String(this.meta()['status'] ?? 'unread'));
-  protected readonly priorityScore = computed(() =>
-    Number(this.meta()['priority_score'] ?? 0)
-  );
-  protected readonly manualBonus = computed(() =>
-    Number(this.meta()['manual_bonus'] ?? 0)
-  );
+  protected readonly priorityScore = computed(() => Number(this.meta()['priority_score'] ?? 0));
+  protected readonly manualBonus = computed(() => Number(this.meta()['manual_bonus'] ?? 0));
   protected readonly llmAnalyzed = computed(() => Boolean(this.meta()['llm_analyzed']));
   protected readonly llmSource = computed(() => String(this.meta()['llm_source'] ?? 'neither'));
   protected readonly llmAnalyzedAt = computed(
-    () => (this.meta()['llm_analyzed_at'] as string | null) ?? null
+    () => (this.meta()['llm_analyzed_at'] as string | null) ?? null,
   );
   protected readonly tags = computed<string[]>(() => {
     const val = this.meta()['tags'];
@@ -96,28 +98,30 @@ export class PaperDetail implements OnInit {
   });
 
   ngOnInit(): void {
-    this.route.paramMap.subscribe((params) => {
-      const ck = params.get('citekey') ?? '';
-      this.citekey.set(ck);
-      const qKey = this.route.snapshot.queryParamMap.get('key');
-      if (qKey) {
+    combineLatest([this.route.paramMap, this.route.queryParamMap])
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(([params, queryParams]) => {
+        const ck = params.get('citekey') ?? '';
+        const qKey = queryParams.get('key');
+        this.citekey.set(ck);
         this.itemKey.set(qKey);
-      } else {
-        this.resolveItemKey(ck);
-      }
-      this.loadDetail(ck);
-    });
+        this.detail.set(null);
+        this.loadDetail(ck);
+      });
   }
 
   private resolveItemKey(citekey: string): void {
-    this.api.getPapers({ limit: 500 }).subscribe({
+    this.api.getPapers({ limit: 10000 }).subscribe({
       next: (papers) => {
+        if (this.citekey() !== citekey) return;
         const match = papers.find((p) => p.citekey === citekey);
         if (match) {
           this.itemKey.set(match.key);
         }
       },
-      error: () => {},
+      error: (err: unknown) => {
+        console.warn(`Could not resolve Zotero item key for @${citekey}.`, err);
+      },
     });
   }
 
@@ -128,16 +132,23 @@ export class PaperDetail implements OnInit {
 
     this.api.getPaperDetail(citekey).subscribe({
       next: (res) => {
+        if (this.citekey() !== citekey) return;
         this.detail.set(res);
-        if (res.zotero_key && !this.itemKey()) {
+        if (res.zotero_key) {
           this.itemKey.set(res.zotero_key);
+        } else if (!this.itemKey()) {
+          this.resolveItemKey(citekey);
         }
         this.loading.set(false);
       },
       error: (err) => {
+        if (this.citekey() !== citekey) return;
         this.loading.set(false);
         if (err?.status === 404) {
           this.notFound.set(true);
+          if (!this.itemKey()) {
+            this.resolveItemKey(citekey);
+          }
         } else {
           this.error.set(err?.error?.detail || 'Failed to load paper details.');
         }
@@ -162,7 +173,7 @@ export class PaperDetail implements OnInit {
                   priority_score: res.priority_score,
                 },
               }
-            : d
+            : d,
         );
         this.updatingBonus.set(false);
       },
@@ -181,7 +192,7 @@ export class PaperDetail implements OnInit {
     this.api.updatePaperStatus(this.citekey(), nextStatus).subscribe({
       next: (res) => {
         this.detail.update((d) =>
-          d ? { ...d, metadata: { ...d.metadata, status: res.status } } : d
+          d ? { ...d, metadata: { ...d.metadata, status: res.status } } : d,
         );
         this.updatingStatus.set(false);
         this.snackBar.open(`Marked as ${res.status}`, 'Close', { duration: 3000 });
@@ -201,11 +212,9 @@ export class PaperDetail implements OnInit {
     this.api.syncPaper(key, force).subscribe({
       next: (res) => {
         this.syncingPaper.set(false);
-        this.snackBar.open(
-          `Synced (${res.status}, ${res.highlights} highlight(s))`,
-          'Close',
-          { duration: 3500 }
-        );
+        this.snackBar.open(`Synced (${res.status}, ${res.highlights} highlight(s))`, 'Close', {
+          duration: 3500,
+        });
         this.loadDetail();
       },
       error: (err) => {
@@ -230,7 +239,7 @@ export class PaperDetail implements OnInit {
             ? 'Already analyzed — click "Force Re-analyze" to rerun'
             : `LLM analysis complete (score: ${res.priority_score})`,
           'Close',
-          { duration: 4000 }
+          { duration: 4000 },
         );
         this.loadDetail();
       },
@@ -253,9 +262,26 @@ export class PaperDetail implements OnInit {
     const sections: ParsedSection[] = [];
     let current: ParsedSection | null = null;
     let inAbstract = false;
+    let inPersonalNotes = false;
+    let paragraphBuffer: string[] = [];
+
+    const flushParagraph = (): void => {
+      if (!current || paragraphBuffer.length === 0) {
+        paragraphBuffer = [];
+        return;
+      }
+      const joined = paragraphBuffer.join(' ');
+      current.rawLines.push(joined);
+      current.lines.push({
+        kind: 'paragraph',
+        tokens: this.parseInlineTokens(joined),
+      });
+      paragraphBuffer = [];
+    };
 
     for (const line of lines) {
       if (line.startsWith('> [!ABSTRACT]')) {
+        flushParagraph();
         inAbstract = true;
         continue;
       }
@@ -267,22 +293,55 @@ export class PaperDetail implements OnInit {
         inAbstract = false;
       }
 
-      if (line.startsWith('## ')) {
+      const trimmed = line.trim();
+
+      if (!inPersonalNotes && line.startsWith('## ')) {
+        flushParagraph();
+        const heading = line.replace(/^##\s+/, '').trim();
         current = {
-          heading: line.replace(/^##\s+/, '').trim(),
+          heading,
           lines: [],
           rawLines: [],
         };
         sections.push(current);
+        if (heading.includes('My Personal Reading Notes')) {
+          inPersonalNotes = true;
+        }
         continue;
       }
 
-      if (current) {
-        if (!line.trim() || line.trim().startsWith('<!--')) continue;
-        current.rawLines.push(line.trim());
-        current.lines.push(this.parseMarkdownLine(line));
+      if (!current) {
+        continue;
       }
+
+      if (!trimmed) {
+        flushParagraph();
+        continue;
+      }
+
+      const headingMatch = inPersonalNotes ? trimmed.match(/^(#{2,6})\s+(.+)$/) : null;
+      if (headingMatch) {
+        flushParagraph();
+        current.rawLines.push(trimmed);
+        current.lines.push({
+          kind: 'subheading',
+          level: headingMatch[1].length,
+          tokens: this.parseInlineTokens(headingMatch[2].trim()),
+        });
+        continue;
+      }
+
+      if (trimmed.startsWith('>') || /^\s*[-*]\s+/.test(line)) {
+        flushParagraph();
+        current.rawLines.push(trimmed);
+        current.lines.push(this.parseMarkdownLine(line));
+        continue;
+      }
+
+      paragraphBuffer.push(trimmed);
     }
+
+    flushParagraph();
 
     return {
       abstract: abstractLines.join('\n').trim(),
@@ -307,7 +366,8 @@ export class PaperDetail implements OnInit {
     }
 
     let label: string | undefined;
-    const labelMatch = body.match(/^\*\*([^*]+):\*\*\s*(.*)$/);
+    const labelMatch =
+      body.match(/^\*\*([^*:]+):\*\*\s*(.*)$/) ?? body.match(/^\*\*([^*]+)\*\*:\s*(.*)$/);
     if (labelMatch) {
       label = labelMatch[1].trim();
       body = labelMatch[2].trim();
@@ -317,12 +377,65 @@ export class PaperDetail implements OnInit {
     let linkUrl: string | undefined;
     const linkMatch = body.match(/^(.*?)\s*\(\[([^\]]+)\]\(([^)]+)\)\)\s*$/);
     if (linkMatch) {
-      body = linkMatch[1].trim();
-      linkLabel = linkMatch[2].trim();
-      linkUrl = linkMatch[3].trim();
+      const candidateUrl = linkMatch[3].trim();
+      if (this.isSafeUrl(candidateUrl)) {
+        body = linkMatch[1].trim();
+        linkLabel = linkMatch[2].trim();
+        linkUrl = candidateUrl;
+      }
     }
 
-    body = body.replace(/^\*(.*)\*$/, '$1').trim();
-    return { kind, label, text: body, linkLabel, linkUrl };
+    return {
+      kind,
+      label,
+      tokens: this.parseInlineTokens(body),
+      linkLabel,
+      linkUrl,
+    };
+  }
+
+  private isSafeUrl(url: string): boolean {
+    return /^(https?:|zotero:)\/\//i.test(url.trim());
+  }
+
+  private parseInlineTokens(input: string): InlineToken[] {
+    const tokens: InlineToken[] = [];
+    const pattern =
+      /\*\*([^*]+)\*\*|`([^`]+)`|\[\[([^\]]+)\]\]|\[([^\]]+)\]\(([^)]+)\)|\*([^*]+)\*/g;
+    let lastIndex = 0;
+
+    for (const match of input.matchAll(pattern)) {
+      const idx = match.index ?? 0;
+      if (idx > lastIndex) {
+        tokens.push({ kind: 'text', text: input.slice(lastIndex, idx) });
+      }
+
+      if (match[1] !== undefined) {
+        tokens.push({ kind: 'bold', text: match[1] });
+      } else if (match[2] !== undefined) {
+        tokens.push({ kind: 'code', text: match[2] });
+      } else if (match[3] !== undefined) {
+        const parts = match[3].split('|');
+        const display = (parts[1] ?? parts[0]).trim();
+        tokens.push({ kind: 'wikilink', text: display });
+      } else if (match[4] !== undefined && match[5] !== undefined) {
+        const url = match[5].trim();
+        if (this.isSafeUrl(url)) {
+          tokens.push({ kind: 'link', text: match[4], url });
+        } else {
+          tokens.push({ kind: 'text', text: match[4] });
+        }
+      } else if (match[6] !== undefined) {
+        tokens.push({ kind: 'italic', text: match[6] });
+      }
+
+      lastIndex = idx + match[0].length;
+    }
+
+    if (lastIndex < input.length) {
+      tokens.push({ kind: 'text', text: input.slice(lastIndex) });
+    }
+
+    return tokens.length > 0 ? tokens : [{ kind: 'text', text: input }];
   }
 }

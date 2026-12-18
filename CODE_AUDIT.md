@@ -19,6 +19,9 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Item 2.1 (Citation Finder service wiring: duplicate `ZoteroService` with lazy-init race and split `LLMService` concurrency semaphores) has been resolved and removed by sharing `get_llm_service()` and `get_zotero_service()` in `get_citation_service()`, supporting per-call `model` overrides in `LLMService.chat_json()`, and adding double-checked locking to `CitationService._get_zotero()`.
 >   - Item 2.2 (blocking requests & wave `time.sleep(60)` in Citation Finder and Sync) has been mitigated via Option A: elapsed-aware wave pacing (`_run_in_waves`) in `CitationService` and non-blocking `409 Conflict` in-flight locks on `POST /api/sync` and `POST /api/sync/citations` (SSE progress streaming deferred unless needed later).
 >   - Item 2.3 (single failure aborting delta sync, Stage 1 screening, and Stage 2 verification, plus swallowed PDF exceptions) has been resolved and removed via per-item error isolation + `failed_keys` retry persistence in `SyncService.sync_all_changes()`, per-item outcome isolation with `warnings` + PDF error logging in `CitationService`, and re-raising on total failure.
+>   - Item 2.4 (incomplete/misleading error mapping across `sync.py`, `citations.py`, and `papers.py`) has been resolved and removed by introducing `exceptions.py` (`InvalidCitekeyError`, `ZoteroUnavailableError`, `LLMUnavailableError`, `LLMBadResponseError`) with centralized FastAPI exception handlers in `main.py` and letting unexpected errors propagate to FastAPI's default 500 handler.
+>   - Items 2.5, 2.7, and 2.8 have been resolved and removed (`LLMService` jittered backoff + balanced JSON extraction + `_parse_rating`; skipping redundant `get_contrasting_snippets` without `api_key` or fresh tallies while preserving Obsidian contrasting sections; thread-safe `ZoteroService.refresh_connection_status` locking and `logging` replacing service `print()` calls).
+>   - Items 3.1–3.9 have been resolved and removed (global `MatIconRegistry` default `material-symbols-outlined`, fixed ESLint/Prettier checks, Citation Finder & Reading Queue sync reactivity / `has_notes` / concurrency guards / `?key=` links, zero-dependency `PaperDetail` inline Markdown & Personal Notes subheading rendering, reactive `itemKey` reset & avoiding redundant `getPapers()`, `PATCH /api/config/research-focuses/{id}` + `mat-slide-toggle`, `relevance_score`, lazy-loaded routes, `NgOptimizedImage`, Reactive Forms migration, feature unit tests, and keyring-isolated backend tests).
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
@@ -32,88 +35,11 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 
 ## Phase 2: Backend Architecture, Error Handling, and Endpoints
 
-### 2.4 Error mapping in `sync.py` and `citations.py` routers is incomplete or misleading
-- **Files:** [sync.py](file:///home/tam/github/lit-review/backend/app/routers/sync.py#L16-L62), [citations.py](file:///home/tam/github/lit-review/backend/app/routers/citations.py#L17-L40)
-- **Issues:**
-  1. Both `analyze_single_paper` and `_map_citation_error` map **every** `RuntimeError` to 503 and **every** `ValueError` to 502. That catches Zotero errors and `ObsidianService` citekey-validation errors as upstream-LLM failures.
-  2. `_map_citation_error` catches bare `Exception` and converts it to `HTTPException(500, detail=str(exc))`, swallowing stack traces from server logs and leaking internal exception text.
-  3. `sync.py` does not catch `httpx2` timeouts or HTTP status errors (unlike `citations.py`), and `POST /api/sync` / `POST /api/sync/{item_key}` have no error mapping at all.
-- **Fix direction:** Define domain exceptions (`ZoteroUnavailable`, `LLMUnavailable`, `LLMBadResponse`, `InvalidCitekey`) and register FastAPI exception handlers once in `main.py`.
-
-### 2.5 LLM robustness: partial retry, thundering herd, greedy JSON extraction, inconsistent score parsing
-- **File:** [llm_service.py](file:///home/tam/github/lit-review/backend/app/services/llm_service.py#L100-L140), [llm_service.py](file:///home/tam/github/lit-review/backend/app/services/llm_service.py#L205), [llm_service.py](file:///home/tam/github/lit-review/backend/app/services/llm_service.py#L332)
-- **Remaining issues:**
-  - Rate-limit retries (`attempt < 2`, `time.sleep(20.0)`) exist now for HTTP 429 and HTTP 400 `"rate limit"`, but there is still no retry on transient timeouts or 5xx errors, and no jitter/backoff (10 parallel workers waking simultaneously after 20s create a thundering herd).
-  - The `\{.*\}` fallback regex (`L133`) is greedy and can span multiple JSON-like blocks.
-  - `score_paper_relevance` (`L205`) and `analyze_paper_content` (`L332`) still call raw `int(result.get("rating", 0))`, which fails on strings like `"4/5"`—even though `CitationService._parse_score()` already solved this cleanly.
-
-### 2.7 Contrasting snippets are re-fetched on every sync
-- **File:** [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L202-L206), [sync_service.py](file:///home/tam/github/lit-review/backend/app/services/sync_service.py#L350-L354)
-- **Issue:** Tallies are cached in frontmatter and reused, but `get_contrasting_snippets()` makes a fresh network call on every sync whenever `contrasting > 0`, even without `force`. Without a Scite subscription key, the call always fails quietly, wasting time on every sync.
-
-### 2.8 Shared mutable state in singleton services & `print()` logging
-- **Files:** [zotero_service.py](file:///home/tam/github/lit-review/backend/app/services/zotero_service.py#L73-L97), [main.py](file:///home/tam/github/lit-review/backend/app/main.py#L54-L64)
-- **Issue:** `ZoteroService` is an `lru_cache` singleton used from FastAPI's threadpool. `refresh_connection_status()` (called on every `/api/health` and on local failures) mutates `is_local_available` and `active_mode` concurrently while other threads read them. Services use `print()` instead of Python's `logging` module throughout.
+*All Phase 2 items have been resolved.*
 
 ---
 
 ## Phase 3: Frontend UX, Reactivity, and Feature Completeness
-
-### 3.1 🆕 Broken Material icons in Citation Finder (missing `fontSet`)
-- **Files:** [citation-finder.html](file:///home/tam/github/lit-review/frontend/src/app/features/citation-finder/citation-finder.html#L46), [citation-finder.html](file:///home/tam/github/lit-review/frontend/src/app/features/citation-finder/citation-finder.html#L207), [citation-finder.html](file:///home/tam/github/lit-review/frontend/src/app/features/citation-finder/citation-finder.html#L284), [index.html](file:///home/tam/github/lit-review/frontend/src/index.html#L15-L18)
-- **Issue:** `index.html` loads only `Material Symbols Outlined` (not legacy `Material Icons`). Every other component sets `fontSet="material-symbols-outlined"` on `<mat-icon>`, but `citation-finder.html` omits it on `search`, `fact_check`, and `content_copy`, so those icons render as raw ligature text instead of glyphs.
-- **Fix direction:** Register `'material-symbols-outlined'` globally via `MatIconRegistry.setDefaultFontSetClass` (in `app.config.ts`) or add `fontSet="material-symbols-outlined"` to the three icons.
-
-### 3.2 🆕 Frontend lint & formatting checks currently fail
-- **Files:** [paper-detail.ts](file:///home/tam/github/lit-review/frontend/src/app/features/paper-detail/paper-detail.ts#L120), [reading-queue.ts](file:///home/tam/github/lit-review/frontend/src/app/features/reading-queue/reading-queue.ts#L176)
-- **Issues:**
-  1. `npm run lint` fails with 2 `@typescript-eslint/no-empty-function` errors (`error: () => {}` in `paper-detail.ts:120` and `reading-queue.ts:176`).
-  2. `npm run format:check` fails on 6 files (`app.config.ts`, `main.ts`, `paper-detail.html`, `paper-detail.ts`, `reading-queue.html`, `reading-queue.ts`).
-
-### 3.3 🆕 Citation Finder UX & state bugs
-- **Files:** [citation-finder.ts](file:///home/tam/github/lit-review/frontend/src/app/features/citation-finder/citation-finder.ts#L100-L231), [citation-finder.html](file:///home/tam/github/lit-review/frontend/src/app/features/citation-finder/citation-finder.html#L163-L168), [citation-finder.html](file:///home/tam/github/lit-review/frontend/src/app/features/citation-finder/citation-finder.html#L262-L267)
-- **Issues:**
-  1. **Misleading "Has Notes" badge on manually added papers (`L184`):** `onAddPaperSelected()` sets `has_notes: paper.has_obsidian_note`, whereas Stage 1 defines `has_notes` as having actual user highlights or personal notes. Papers with only an LLM-generated note get falsely tagged `"Has Notes"`.
-  2. **Concurrent Screen + Verify allowed (`L120`, `L206`):** `screenLibrary()` doesn't check `isVerifying()`, and `verifySelected()` doesn't check `isScreening()`, so a user can trigger both simultaneously; a late screening response can overwrite candidates mid-verification.
-  3. **Links to `/papers/:citekey` omit `?key=` (`L165`, `L264`):** Opening a paper in a new tab without `?key=` falls back to `PaperDetail`'s 500-paper `resolveItemKey()` scan, which fails for papers ranked below #500 that have no Obsidian note yet.
-  4. **Preloaded library autocomplete (`L101`)** is capped at `limit: 2000` and doesn't react to `api.syncVersion()` after a global Sync.
-
-### 3.4 The Reading Queue double-loads after any sync
-- **File:** [reading-queue.ts](file:///home/tam/github/lit-review/frontend/src/app/features/reading-queue/reading-queue.ts#L53-L60)
-- **Issue:** The `effect()` fires on its initial run whenever `syncVersion() > 0`. After any sync, navigating back to the queue causes both `ngOnInit()` and the effect to call `loadData()`, firing duplicate HTTP requests.
-- **Also:** After a sync, the header's Zotero health badge in `App` isn't refreshed, and the fallback error text at `reading-queue.ts:187` still hardcodes `(http://localhost:8000)`.
-
-### 3.5 `PaperDetail` markdown rendering: remaining gaps
-- **File:** [paper-detail.ts](file:///home/tam/github/lit-review/frontend/src/app/features/paper-detail/paper-detail.ts#L246-L327)
-- **Remaining issues:**
-  - Highlight lines look like `🟡 *"text"* ([p. 3](zotero://…))`. Because the line starts with an emoji, `^\*(.*)\*$` doesn't match, so the **asterisks stay visible**.
-  - `- **Tags/Models**: [[X]]` has the colon *outside* the bold, so the label regex misses it and raw `**` and `[[wikilinks]]` are shown.
-  - No inline markdown (italic, links, `[[wikilinks]]`, code); multi-line paragraphs in Personal Notes split into one `<p>` per line; a `## ` heading inside Personal Notes starts a bogus new section.
-- **Fix direction:** Use a small markdown library (e.g., `marked` plus sanitization) instead of a hand-rolled parser.
-
-### 3.6 Stale `itemKey` when navigating between papers, plus a leftover fallback request
-- **File:** [paper-detail.ts](file:///home/tam/github/lit-review/frontend/src/app/features/paper-detail/paper-detail.ts#L98-L146)
-- **Issues:**
-  - `itemKey` is never reset when `paramMap` changes, and `loadDetail()` only sets it if empty (`!this.itemKey()`). Moving from paper A to paper B without `?key=` keeps A's key, so **Sync** and **Analyze** act on the wrong paper.
-  - Query param `key` is read from `snapshot`, so it isn't reactive.
-  - `resolveItemKey()` (fetching 500 papers) is redundant when a note exists (since `PaperDetailResponse` returns `zotero_key`), yet it still fires on every load without `?key=`.
-
-### 3.7 Research focuses: the `active` flag can't be toggled
-- **Files:** [config.py](file:///home/tam/github/lit-review/backend/app/routers/config.py), [research-focuses.html](file:///home/tam/github/lit-review/frontend/src/app/features/research-focuses/research-focuses.html)
-- **Issue:** Focuses have an `active` field that LLM scoring filters on (`active_only=True`), but neither the API nor the UI can toggle it. The only way to deactivate a focus is to delete it, and the UI doesn't show the active state.
-
-### 3.8 Frontend model drift, Angular v22 guideline drift, and test coverage
-- **Files:** [paper.model.ts](file:///home/tam/github/lit-review/frontend/src/app/core/models/paper.model.ts#L1-L21), [app.routes.ts](file:///home/tam/github/lit-review/frontend/src/app/app.routes.ts#L6-L17), [app.html](file:///home/tam/github/lit-review/frontend/src/app/app.html#L5), [app.spec.ts](file:///home/tam/github/lit-review/frontend/src/app/app.spec.ts)
-- **Issues:**
-  - `PaperSummary` (TS) lacks the `relevance_score` field that the backend returns.
-  - Only `CitationFinder` is lazy-loaded in `app.routes.ts`; `ReadingQueue`, `ResearchFocuses`, and `PaperDetail` are still eagerly loaded (contrary to `frontend/AGENTS.md`).
-  - `app.html:5` uses plain `<img src="logo.png">` instead of `NgOptimizedImage`, and forms use `FormsModule`/`ngModel` instead of Signal Forms or Reactive Forms (`frontend/AGENTS.md`).
-  - Only `app.spec.ts` exists (2 smoke tests); `ReadingQueue`, `PaperDetail`, `ResearchFocuses`, and `CitationFinder` have no unit tests.
-  - Production `ng build` requires network access for Google Fonts inlining, so it fails offline (the development build succeeds).
-
-### 3.9 Backend test suite touches the real system keyring & misses sync coverage
-- **Files:** [test_backend_audit.py](file:///home/tam/github/lit-review/backend/tests/test_backend_audit.py#L152), [test_citation_service.py](file:///home/tam/github/lit-review/backend/tests/test_citation_service.py)
-- **Issue:** `LLMService(api_key=None)` in `test_backend_audit.py` falls back to `settings.genai_api_key`, reading the **real** system keyring during tests. `test_citation_service.py` has solid coverage for Stage 1, Stage 2, and the citations router, and `test_backend_audit.py` now covers `lookup_paper` and the citekey collision path, but `sync_paper`/`analyze_paper` happy-path coverage (non-collision) is still thin.
 
 ### 3.10 🆕 Chrome extension does not detect papers on IEEE Xplore
 - **Files:** [extension/content/extractor.js](file:///home/tam/github/lit-review/extension/content/extractor.js), [extension/shared/extract-utils.js](file:///home/tam/github/lit-review/extension/shared/extract-utils.js)

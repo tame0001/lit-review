@@ -22,15 +22,74 @@ Functionality / Feature List:
    - Synthesize recurring limitations across multiple papers into candidate research gaps.
 """
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import random
 import re
 import threading
 import time
 from typing import Any, Callable
 import httpx2
 from ..config import settings
+from ..exceptions import LLMBadResponseError, LLMUnavailableError
 from .scoring import calculate_priority_score as _calculate_priority_score
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe sliding-window rate limiter with shared cooldown support."""
+
+    def __init__(
+        self,
+        max_requests: int = 18,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ):
+        self.max_requests = max(1, int(max_requests))
+        self.window_seconds = max(0.0, float(window_seconds))
+        self._clock = clock
+        self._sleep = sleep_fn
+        self._lock = threading.Lock()
+        self._timestamps: deque[float] = deque()
+        self._cooldown_until: float = 0.0
+
+    def acquire(self) -> None:
+        """Block until a request slot is available within the sliding window."""
+        while True:
+            wait = 0.0
+            with self._lock:
+                now = self._clock()
+                if now < self._cooldown_until:
+                    wait = self._cooldown_until - now
+                else:
+                    if self.window_seconds > 0:
+                        while (
+                            self._timestamps
+                            and (now - self._timestamps[0]) >= self.window_seconds
+                        ):
+                            self._timestamps.popleft()
+                    else:
+                        self._timestamps.clear()
+
+                    if len(self._timestamps) < self.max_requests:
+                        self._timestamps.append(now)
+                        return
+
+                    wait = max(
+                        0.01,
+                        (self._timestamps[0] + self.window_seconds) - now,
+                    )
+            self._sleep(wait)
+
+    def cooldown(self, seconds: float) -> None:
+        """Push a shared cooldown deadline so all concurrent callers pause together."""
+        if seconds <= 0:
+            return
+        with self._lock:
+            target = self._clock() + seconds
+            if target > self._cooldown_until:
+                self._cooldown_until = target
 
 
 class LLMService:
@@ -60,7 +119,7 @@ class LLMService:
             if self.api_key:
                 self.client.headers["Authorization"] = f"Bearer {self.api_key}"
         if not self.api_key:
-            raise RuntimeError(
+            raise LLMUnavailableError(
                 "Missing GENAI_API_KEY: Store it in system keyring via "
                 "'keyring set lit-review GENAI_API_KEY'."
             )
@@ -96,8 +155,54 @@ class LLMService:
                 "message": str(e),
             }
 
+    @staticmethod
+    def _extract_json_object(content: str) -> dict[str, Any]:
+        """Extract and decode the first balanced JSON object from an LLM response."""
+        decoder = json.JSONDecoder()
+        candidates: list[str] = []
+        fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", content)
+        if fenced:
+            candidates.append(fenced.group(1))
+        candidates.append(content)
+
+        for candidate in candidates:
+            start = 0
+            while True:
+                idx = candidate.find("{", start)
+                if idx == -1:
+                    break
+                try:
+                    parsed, _ = decoder.raw_decode(candidate, idx)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except json.JSONDecodeError:
+                    pass
+                start = idx + 1
+
+        raise LLMBadResponseError(
+            "LLM returned invalid JSON: no valid JSON object found"
+        )
+
+    @staticmethod
+    def _parse_rating(raw: Any, min_val: int = 0, max_val: int = 5) -> int:
+        """Parse numeric or fraction-like ratings (e.g., 4, '4/5') safely and clamp."""
+        if isinstance(raw, bool):
+            return min_val
+        if isinstance(raw, (int, float)):
+            value = round(float(raw))
+        else:
+            match = re.search(r"-?\d+(?:\.\d+)?", str(raw or ""))
+            if not match:
+                return min_val
+            value = round(float(match.group(0)))
+        return max(min_val, min(max_val, value))
+
     def _chat_json(
-        self, prompt: str, temperature: float = 0.1, model: str | None = None
+        self,
+        prompt: str,
+        temperature: float = 0.1,
+        model: str | None = None,
+        rate_limiter: SlidingWindowRateLimiter | None = None,
     ) -> dict[str, Any]:
         """Send a concurrency-capped chat completion request and parse JSON."""
         self._require_api_key()
@@ -108,6 +213,8 @@ class LLMService:
         }
         content = ""
         for attempt in range(3):
+            if rate_limiter is not None:
+                rate_limiter.acquire()
             try:
                 with self._concurrency_sem:
                     resp = self.client.post(
@@ -116,35 +223,48 @@ class LLMService:
                     resp.raise_for_status()
                     content = resp.json()["choices"][0]["message"]["content"].strip()
                 break
+            except httpx2.TimeoutException:
+                if attempt < 2:
+                    delay = 2.0 * (2**attempt) + random.uniform(0.0, 1.0)
+                    time.sleep(delay)
+                    continue
+                raise
             except httpx2.HTTPStatusError as e:
-                is_rate_limit = e.response.status_code == 429 or (
-                    e.response.status_code == 400
-                    and "rate limit" in e.response.text.lower()
+                status = e.response.status_code
+                is_rate_limit = status == 429 or (
+                    status == 400 and "rate limit" in e.response.text.lower()
                 )
-                if is_rate_limit and attempt < 2:
-                    time.sleep(20.0)
+                is_server_error = status >= 500
+                if is_rate_limit:
+                    delay = 15.0 * (2**attempt) + random.uniform(0.0, 5.0)
+                    if rate_limiter is not None:
+                        rate_limiter.cooldown(delay)
+                    if attempt < 2:
+                        if rate_limiter is None:
+                            time.sleep(delay)
+                        continue
+                elif attempt < 2 and is_server_error:
+                    delay = 2.0 * (2**attempt) + random.uniform(0.0, 1.0)
+                    time.sleep(delay)
                     continue
                 raise
 
-        # Strip optional markdown code fences (```json ... ```)
-        fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", content, re.DOTALL)
-        if fenced:
-            content = fenced.group(1)
-        else:
-            brace_match = re.search(r"\{.*\}", content, re.DOTALL)
-            if brace_match:
-                content = brace_match.group(0)
-
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"LLM returned invalid JSON: {e}") from e
+        return self._extract_json_object(content)
 
     def chat_json(
-        self, prompt: str, temperature: float = 0.1, model: str | None = None
+        self,
+        prompt: str,
+        temperature: float = 0.1,
+        model: str | None = None,
+        rate_limiter: SlidingWindowRateLimiter | None = None,
     ) -> dict[str, Any]:
         """Public wrapper for sending a concurrency-capped JSON chat completion request."""
-        return self._chat_json(prompt, temperature=temperature, model=model)
+        return self._chat_json(
+            prompt,
+            temperature=temperature,
+            model=model,
+            rate_limiter=rate_limiter,
+        )
 
     def run_parallel(
         self,
@@ -205,7 +325,7 @@ Return ONLY a valid JSON object with these exact keys:
 - "rationale": string (1 concise sentence explaining why this paper is or is not relevant)
 """
         result = self._chat_json(prompt, temperature=0.1)
-        rating = max(0, min(5, int(result.get("rating", 0))))
+        rating = self._parse_rating(result.get("rating", 0))
         return {
             "relevance_score": float(rating * 10),
             "matched_focus": result.get("matched_focus", ""),
@@ -316,7 +436,7 @@ Paper Text:
 {prepared_text}
 """
         result = self._chat_json(prompt, temperature=0.1)
-        rating = max(0, min(5, int(result.get("rating", 0)))) if research_focuses else 0
+        rating = self._parse_rating(result.get("rating", 0)) if research_focuses else 0
         return {
             "relevance_score": float(rating * 10),
             "matched_focus": result.get("matched_focus", ""),

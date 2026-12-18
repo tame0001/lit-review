@@ -17,30 +17,20 @@
             matInput
             rows="4"
             placeholder="e.g., Autonomous driving perception models struggle under heavy precipitation when relying solely on RGB cameras."
-            [ngModel]="claim()"
-            (ngModelChange)="claim.set($event)"
-            [disabled]="isScreening()"
+            [formControl]="claimControl"
           ></textarea>
         </mat-form-field>
 
         <div class="claim-controls">
           <mat-form-field appearance="outline" class="max-field">
             <mat-label>Max candidates</mat-label>
-            <input
-              matInput
-              type="number"
-              min="1"
-              max="100"
-              [ngModel]="maxCandidates()"
-              (ngModelChange)="onMaxCandidatesChange($event)"
-              [disabled]="isScreening()"
-            />
+            <input matInput type="number" min="1" max="100" [formControl]="maxCandidatesControl" />
           </mat-form-field>
 
           <button
             type="button"
             matButton="filled"
-            [disabled]="!claim().trim() || isScreening()"
+            [disabled]="!claim().trim() || isScreening() || isVerifying()"
             (click)="screenLibrary()"
           >
             <mat-icon aria-hidden="true">search</mat-icon>
@@ -86,7 +76,7 @@
             <button
               type="button"
               matButton="outlined"
-              [disabled]="candidates().length === 0 || isVerifying()"
+              [disabled]="candidates().length === 0 || isVerifying() || isScreening()"
               (click)="selectAllCandidates()"
             >
               Select All
@@ -94,7 +84,7 @@
             <button
               type="button"
               matButton="text"
-              [disabled]="selectedCount() === 0 || isVerifying()"
+              [disabled]="selectedCount() === 0 || isVerifying() || isScreening()"
               (click)="clearSelection()"
             >
               Clear
@@ -109,10 +99,8 @@
               matInput
               type="text"
               placeholder="Search by title, @citekey, author, or year"
-              [ngModel]="addPaperQuery()"
-              (ngModelChange)="addPaperQuery.set($event)"
+              [formControl]="addPaperControl"
               [matAutocomplete]="addPaperAuto"
-              [disabled]="isVerifying()"
             />
             <mat-autocomplete
               #addPaperAuto="matAutocomplete"
@@ -163,6 +151,7 @@
                         <a
                           class="paper-link"
                           [routerLink]="['/papers', candidate.citekey]"
+                          [queryParams]="{ key: candidate.key }"
                           target="_blank"
                           rel="noopener"
                         >
@@ -200,7 +189,11 @@
             type="button"
             matButton="filled"
             [disabled]="
-              !claim().trim() || selectedCount() === 0 || selectedCount() > 50 || isVerifying()
+              !claim().trim() ||
+              selectedCount() === 0 ||
+              selectedCount() > 50 ||
+              isVerifying() ||
+              isScreening()
             "
             (click)="verifySelected()"
           >
@@ -262,6 +255,7 @@
                       <a
                         class="paper-link"
                         [routerLink]="['/papers', paper.citekey]"
+                        [queryParams]="{ key: paper.key }"
                         target="_blank"
                         rel="noopener"
                       >

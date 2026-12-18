@@ -86,11 +86,7 @@
               @if (doi()) {
                 <span>
                   ·
-                  <a
-                    [href]="'https://doi.org/' + doi()"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <a [href]="'https://doi.org/' + doi()" target="_blank" rel="noopener noreferrer">
                     DOI: {{ doi() }}
                   </a>
                 </span>
@@ -98,10 +94,18 @@
             </p>
 
             <div class="scite-row">
-              <span>Citations: <strong>{{ scite().total }}</strong></span>
-              <span>· Supporting: <strong>{{ scite().supporting }}</strong></span>
-              <span>· Contrasting: <strong>{{ scite().contrasting }}</strong></span>
-              <span>· Mentioning: <strong>{{ scite().mentioning }}</strong></span>
+              <span
+                >Citations: <strong>{{ scite().total }}</strong></span
+              >
+              <span
+                >· Supporting: <strong>{{ scite().supporting }}</strong></span
+              >
+              <span
+                >· Contrasting: <strong>{{ scite().contrasting }}</strong></span
+              >
+              <span
+                >· Mentioning: <strong>{{ scite().mentioning }}</strong></span
+              >
             </div>
           </div>
 
@@ -217,25 +221,26 @@
             } @else {
               <div class="section-entries">
                 @for (line of sec.lines; track $index) {
-                  @if (line.kind === 'blockquote') {
+                  @if (line.kind === 'subheading') {
+                    <h3 class="entry-subheading" [attr.data-level]="line.level">
+                      <app-inline-tokens [tokens]="line.tokens" />
+                    </h3>
+                  } @else if (line.kind === 'blockquote') {
                     <blockquote class="entry-blockquote">
                       @if (line.label) {
                         <strong>{{ line.label }}:</strong>
                       }
-                      <span>{{ line.text }}</span>
+                      <app-inline-tokens [tokens]="line.tokens" />
                     </blockquote>
                   } @else if (line.kind === 'paragraph') {
                     <p class="entry-paragraph">
                       @if (line.label) {
                         <strong>{{ line.label }}:</strong>
                       }
-                      <span>{{ line.text }}</span>
+                      <app-inline-tokens [tokens]="line.tokens" />
                     </p>
                   } @else {
-                    <div
-                      class="entry-bullet"
-                      [class.is-sub-bullet]="line.kind === 'sub-bullet'"
-                    >
+                    <div class="entry-bullet" [class.is-sub-bullet]="line.kind === 'sub-bullet'">
                       <span class="bullet-dot" aria-hidden="true">
                         {{ line.kind === 'sub-bullet' ? '◦' : '•' }}
                       </span>
@@ -243,11 +248,9 @@
                         @if (line.label) {
                           <strong>{{ line.label }}:</strong>
                         }
-                        <span>{{ line.text }}</span>
+                        <app-inline-tokens [tokens]="line.tokens" />
                         @if (line.linkUrl) {
-                          <a class="deep-link" [href]="line.linkUrl">
-                            ({{ line.linkLabel }})
-                          </a>
+                          <a class="deep-link" [href]="line.linkUrl"> ({{ line.linkLabel }}) </a>
                         }
                       </div>
                     </div>
