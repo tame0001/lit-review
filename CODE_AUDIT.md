@@ -22,6 +22,7 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 >   - Item 2.4 (incomplete/misleading error mapping across `sync.py`, `citations.py`, and `papers.py`) has been resolved and removed by introducing `exceptions.py` (`InvalidCitekeyError`, `ZoteroUnavailableError`, `LLMUnavailableError`, `LLMBadResponseError`) with centralized FastAPI exception handlers in `main.py` and letting unexpected errors propagate to FastAPI's default 500 handler.
 >   - Items 2.5, 2.7, and 2.8 have been resolved and removed (`LLMService` jittered backoff + balanced JSON extraction + `_parse_rating`; skipping redundant `get_contrasting_snippets` without `api_key` or fresh tallies while preserving Obsidian contrasting sections; thread-safe `ZoteroService.refresh_connection_status` locking and `logging` replacing service `print()` calls).
 >   - Items 3.1–3.9 have been resolved and removed (global `MatIconRegistry` default `material-symbols-outlined`, fixed ESLint/Prettier checks, Citation Finder & Reading Queue sync reactivity / `has_notes` / concurrency guards / `?key=` links, zero-dependency `PaperDetail` inline Markdown & Personal Notes subheading rendering, reactive `itemKey` reset & avoiding redundant `getPapers()`, `PATCH /api/config/research-focuses/{id}` + `mat-slide-toggle`, `relevance_score`, lazy-loaded routes, `NgOptimizedImage`, Reactive Forms migration, feature unit tests, and keyring-isolated backend tests).
+>   - Item 3.10 (Chrome extension IEEE Xplore detection) has been resolved and removed by recognizing IEEE `/document/<id>`, `/abstract/document/<id>`, and `/stamp/stamp.jsp?arnumber=<id>` URLs, adding CSP-safe balanced JSON parsing for `xplGlobal.document.metadata` with `articleNumber` validation, adding live DOM and cached same-origin `/document/<id>` fallbacks plus a bounded `MutationObserver`, and adding `node:test` unit tests in `extension/tests/extract.test.js`.
 > - **Still open** items below have updated line numbers and scope.
 > - **New findings** (marked **🆕**) cover the newly added Citation Finder (Stage 1 & Stage 2) and paper lookup/ping endpoints, plus `eslint`/`prettier` check failures.
 
@@ -41,10 +42,7 @@ This file tracks the open findings from the code audit of `backend/`, `frontend/
 
 ## Phase 3: Frontend UX, Reactivity, and Feature Completeness
 
-### 3.10 🆕 Chrome extension does not detect papers on IEEE Xplore
-- **Files:** [extension/content/extractor.js](file:///home/tam/github/lit-review/extension/content/extractor.js), [extension/shared/extract-utils.js](file:///home/tam/github/lit-review/extension/shared/extract-utils.js)
-- **Issue:** IEEE Xplore (`ieeexplore.ieee.org/document/<id>`) is an Angular SPA whose URLs do not contain a DOI, and metadata is often absent at initial script injection (`document_idle`) or embedded in `xplGlobal.document.metadata` rather than static `citation_*` meta tags or JSON-LD `ScholarlyArticle`. As a result, `isAcademicPaper` evaluates to `false` on IEEE paper pages.
-- **Fix direction:** Recognize `ieeexplore.ieee.org/(abstract/)?document/\d+` in `extractFromUrl()`, extract DOI/title from IEEE metadata (`xplGlobal.document.metadata` or delayed/MutationObserver meta extraction), and verify against live IEEE Xplore pages.
+*All Phase 3 items have been resolved.*
 
 ---
 

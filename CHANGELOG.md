@@ -6,7 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased]
+## [0.5.1]
+
+### Changed
+
+- **Frontend Navbar:** Shorten the navbar title to "Lit Review" and display the application version pill sourced from `frontend/package.json`.
+
+### Fixed
+
+- **IEEE Xplore Extension Detection:** Recognize IEEE Xplore `/document/<id>`, `/abstract/document/<id>`, and `/stamp/stamp.jsp?arnumber=<id>` URLs in the Chrome extension with CSP-safe `xplGlobal.document.metadata` parsing (`articleNumber`-checked), live DOM and cached same-origin fetch fallbacks, a bounded `MutationObserver`, and `node:test` unit tests.
+
+---
+
+## [0.5.0]
 
 ### Added
 

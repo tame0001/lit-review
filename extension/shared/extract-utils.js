@@ -16,6 +16,9 @@
     /\/(?:doi\/(?:(?:abs|full|pdf|epdf|pdfdirect|book|citedby)\/)?|article\/|chapter\/|content\/)(10\.\d{4,9}\/[^\s?#]+)/i;
   const TRAILING_PUBLISHER_SUFFIX_RE = /\/(?:full|pdf|abstract|epdf|meta)$/i;
   const PUBMED_PATH_RE = /^\/\d+\/?$/;
+  const IEEE_DOC_PATH_RE = /^\/(?:abstract\/)?document\/(\d+)(?:\/|$)/i;
+  const IEEE_STAMP_PATH_RE = /^\/stamp\/stamp\.jsp$/i;
+  const IEEE_METADATA_MARKER_RE = /xplGlobal\.document\.metadata\s*=\s*\{/g;
 
   function safeDecode(value) {
     try {
@@ -85,8 +88,91 @@
     }
   }
 
+  function stripHtmlTags(raw) {
+    if (typeof raw !== 'string') return null;
+    const cleaned = raw.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    return cleaned || null;
+  }
+
+  function extractBalancedJsonObject(text, openBraceIndex) {
+    if (text[openBraceIndex] !== '{') return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let i = openBraceIndex; i < text.length; i += 1) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          return text.slice(openBraceIndex, i + 1);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function extractIeeeMetadataFromText(text, expectedDocId = null) {
+    const empty = { found: false, doi: null, title: null, articleNumber: null };
+    if (!text || typeof text !== 'string') return empty;
+
+    const normalizedExpectedId = expectedDocId != null ? String(expectedDocId).trim() : null;
+    IEEE_METADATA_MARKER_RE.lastIndex = 0;
+    let match;
+
+    while ((match = IEEE_METADATA_MARKER_RE.exec(text)) !== null) {
+      const openBraceIndex = match.index + match[0].length - 1;
+      const jsonSlice = extractBalancedJsonObject(text, openBraceIndex);
+      if (!jsonSlice) continue;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(jsonSlice);
+      } catch {
+        continue;
+      }
+
+      if (!parsed || typeof parsed !== 'object') continue;
+
+      const rawArticleNumber = parsed.articleNumber ?? parsed.arnumber;
+      const articleNumber =
+        rawArticleNumber != null ? String(rawArticleNumber).trim() || null : null;
+
+      if (normalizedExpectedId && articleNumber && articleNumber !== normalizedExpectedId) {
+        continue;
+      }
+
+      const doi = normalizeDoi(parsed.doi) || extractDoiFromText(parsed.doi) || null;
+      const title =
+        stripHtmlTags(parsed.formulaStrippedArticleTitle) ||
+        stripHtmlTags(parsed.displayDocTitle) ||
+        stripHtmlTags(parsed.title) ||
+        null;
+
+      return { found: true, doi, title, articleNumber };
+    }
+
+    return empty;
+  }
+
   function extractFromUrl(rawUrl) {
-    const empty = { isAcademicUrl: false, doi: null, arxiv_id: null };
+    const empty = { isAcademicUrl: false, doi: null, arxiv_id: null, ieee_id: null };
     if (!rawUrl || typeof rawUrl !== 'string' || isLocalhostUrl(rawUrl)) {
       return empty;
     }
@@ -103,20 +189,34 @@
 
     if (host === 'doi.org' || host === 'dx.doi.org') {
       const doi = normalizeDoi(pathname.replace(/^\/+/, ''));
-      return { isAcademicUrl: Boolean(doi), doi, arxiv_id: null };
+      return { isAcademicUrl: Boolean(doi), doi, arxiv_id: null, ieee_id: null };
     }
 
     if (host === 'arxiv.org' || host.endsWith('.arxiv.org')) {
       const arxivMatch = pathname.match(/^\/(?:abs|pdf)\/(.+)$/i);
       if (arxivMatch) {
         const arxivId = normalizeArxivId(arxivMatch[1]);
-        return { isAcademicUrl: Boolean(arxivId), doi: null, arxiv_id: arxivId };
+        return { isAcademicUrl: Boolean(arxivId), doi: null, arxiv_id: arxivId, ieee_id: null };
       }
       return empty;
     }
 
     if (host === 'pubmed.ncbi.nlm.nih.gov' && PUBMED_PATH_RE.test(pathname)) {
-      return { isAcademicUrl: true, doi: null, arxiv_id: null };
+      return { isAcademicUrl: true, doi: null, arxiv_id: null, ieee_id: null };
+    }
+
+    if (host === 'ieeexplore.ieee.org' || host.endsWith('.ieeexplore.ieee.org')) {
+      const docMatch = pathname.match(IEEE_DOC_PATH_RE);
+      if (docMatch) {
+        return { isAcademicUrl: true, doi: null, arxiv_id: null, ieee_id: docMatch[1] };
+      }
+      if (IEEE_STAMP_PATH_RE.test(pathname)) {
+        const arnumber = (parsed.searchParams.get('arnumber') || '').trim();
+        if (/^\d+$/.test(arnumber)) {
+          return { isAcademicUrl: true, doi: null, arxiv_id: null, ieee_id: arnumber };
+        }
+      }
+      return empty;
     }
 
     const pubMatch = pathname.match(PUBLISHER_DOI_PATH_RE);
@@ -124,7 +224,7 @@
       const candidate = pubMatch[1].replace(TRAILING_PUBLISHER_SUFFIX_RE, '');
       const doi = normalizeDoi(candidate);
       if (doi) {
-        return { isAcademicUrl: true, doi, arxiv_id: null };
+        return { isAcademicUrl: true, doi, arxiv_id: null, ieee_id: null };
       }
     }
 
@@ -137,6 +237,7 @@
     normalizeArxivId,
     isLocalhostUrl,
     extractFromUrl,
+    extractIeeeMetadataFromText,
   };
 
   root.LitReviewExtract = api;

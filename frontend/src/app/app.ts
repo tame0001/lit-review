@@ -5,6 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { version as APP_VERSION } from '../../package.json';
 import { HealthStatus } from './core/models/paper.model';
 import { ApiClient } from './core/services/api-client';
 
@@ -27,6 +28,7 @@ export class App implements OnInit {
   private readonly api = inject(ApiClient);
   private readonly snackBar = inject(MatSnackBar);
 
+  protected readonly appVersion = APP_VERSION;
   protected readonly health = signal<HealthStatus | null>(null);
   protected readonly syncing = signal(false);
 

@@ -3,7 +3,10 @@
     <div class="header-left">
       <a class="site-logo" routerLink="/">
         <img class="site-logo-img" ngSrc="logo.png" alt="" width="28" height="28" priority />
-        <span>Lit Review Cockpit</span>
+        <span>Lit Review</span>
+        <span class="version-badge" [attr.aria-label]="'Version ' + appVersion">
+          v{{ appVersion }}
+        </span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
