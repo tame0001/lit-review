@@ -22,6 +22,7 @@ from app.dependencies import (
     get_index_service,
     get_llm_service,
     get_obsidian_service,
+    get_settings,
     get_sync_service,
     get_zotero_service,
 )
@@ -1527,7 +1528,9 @@ class TestIndexAndRouters(unittest.TestCase):
             temp_settings.research_focus_path = Path(tmp) / "research_focus.json"
             temp_settings.add_research_focus("Remote Sensing", "Crop stress")
 
-            with patch("app.routers.config.settings", temp_settings):
+            previous = app.dependency_overrides.get(get_settings)
+            app.dependency_overrides[get_settings] = lambda: temp_settings
+            try:
                 toggled = self.client.patch(
                     "/api/config/research-focuses/remote-sensing",
                     json={"active": False},
@@ -1553,3 +1556,48 @@ class TestIndexAndRouters(unittest.TestCase):
                     json={"active": False},
                 )
                 self.assertEqual(missing.status_code, 404)
+            finally:
+                if previous is None:
+                    app.dependency_overrides.pop(get_settings, None)
+                else:
+                    app.dependency_overrides[get_settings] = previous
+
+    def test_scite_doi_encoding_and_empty_fallback(self):
+        scite = SciteService(api_key="test-key")
+        self.assertEqual(
+            scite.get_tallies(None),
+            {"supporting": 0, "contrasting": 0, "mentioning": 0, "total": 0},
+        )
+
+        raw_doi = " 10.1000/a#b?c<d>e f "
+        encoded_doi = "10.1000/a%23b%3Fc%3Cd%3Ee%20f"
+
+        tallies_resp = MagicMock()
+        tallies_resp.status_code = 200
+        tallies_resp.json.return_value = {
+            "supporting": 1,
+            "contrasting": 2,
+            "mentioning": 3,
+            "total": 6,
+        }
+        snippets_resp = MagicMock()
+        snippets_resp.status_code = 200
+        snippets_resp.json.return_value = {"citations": []}
+
+        with patch.object(
+            scite.client, "get", side_effect=[tallies_resp, snippets_resp]
+        ) as mock_get:
+            self.assertEqual(
+                scite.get_tallies(raw_doi),
+                {"supporting": 1, "contrasting": 2, "mentioning": 3, "total": 6},
+            )
+            self.assertEqual(scite.get_contrasting_snippets(raw_doi), [])
+
+        self.assertEqual(
+            mock_get.call_args_list[0].args[0],
+            f"{SciteService.BASE_URL}/tallies/{encoded_doi}",
+        )
+        self.assertEqual(
+            mock_get.call_args_list[1].args[0],
+            f"{SciteService.BASE_URL}/citations/{encoded_doi}?classification=contrasting",
+        )

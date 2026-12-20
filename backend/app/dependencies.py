@@ -3,6 +3,7 @@
 from functools import lru_cache
 from typing import Annotated
 from fastapi import Depends
+from .config import Settings, settings
 from .services.zotero_service import ZoteroService
 from .services.scite_service import SciteService
 from .services.obsidian_service import ObsidianService
@@ -10,6 +11,10 @@ from .services.sync_service import SyncService
 from .services.llm_service import LLMService
 from .services.index_service import IndexService
 from .services.citation_service import CitationService
+
+
+def get_settings() -> Settings:
+    return settings
 
 
 @lru_cache
@@ -57,6 +62,7 @@ def get_citation_service() -> CitationService:
     )
 
 
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 ZoteroDep = Annotated[ZoteroService, Depends(get_zotero_service)]
 SciteDep = Annotated[SciteService, Depends(get_scite_service)]
 ObsidianDep = Annotated[ObsidianService, Depends(get_obsidian_service)]

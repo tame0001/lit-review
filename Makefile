@@ -1,4 +1,6 @@
-.PHONY: help backend frontend dev sync analyze citations screen-ris test bump deploy
+.PHONY: help backend frontend dev sync analyze citations screen-ris test check bump deploy
+
+WORKERS ?= 5
 
 help:
 	@echo "Available commands:"
@@ -9,7 +11,8 @@ help:
 	@echo "  make analyze    - Run LLM pipeline on unanalyzed papers"
 	@echo "  make citations  - Refresh Scite citation counts and recalculate priority scores"
 	@echo "  make screen-ris - Screen a .ris export against a theme query (RIS=... QUERY=... | QUERY_FILE=...)"
-	@echo "  make test       - Run backend unit tests and frontend Vitest suite"
+	@echo "  make test       - Run backend, frontend, and extension unit tests"
+	@echo "  make check      - Run backend, frontend, and extension lint/format/type checks"
 	@echo "  make bump V=X.Y.Z - Bump unified version across pyproject.toml, frontend, and extension"
 	@echo "  make deploy     - Checkout latest GitHub release tag into ~/.local/share/local-services/lit-review and restart service (optional REF=...)"
 
@@ -38,7 +41,7 @@ sync:
 	PYTHONPATH=backend uv run python -c "from app.services.sync_service import SyncService; print(SyncService().sync_all_changes())"
 
 analyze:
-	PYTHONPATH=backend uv run python -c "from collections import Counter; from app.services.sync_service import SyncService; from app.services.llm_service import LLMService; res = SyncService().analyze_library(LLMService(), force=False, max_workers=10); print('Summary:', dict(Counter(r['status'] for r in res)))"
+	PYTHONPATH=backend uv run python -c "from collections import Counter; from app.services.sync_service import SyncService; from app.services.llm_service import LLMService; res = SyncService().analyze_library(LLMService(), force=False, max_workers=$(WORKERS)); print('Summary:', dict(Counter(r['status'] for r in res)))"
 
 citations:
 	PYTHONPATH=backend uv run python -c "from app.services.sync_service import SyncService; print(SyncService().refresh_citations())"
@@ -57,6 +60,14 @@ screen-ris:
 test:
 	PYTHONPATH=backend uv run python -m unittest discover -s backend/tests -v
 	cd frontend && npm test -- --watch=false
+	node --test extension/tests/extract.test.js
+
+check:
+	uv run ruff check backend
+	uv run ruff format --check backend
+	uv run pyright
+	cd frontend && npm run lint && npm run format:check
+	node --check extension/shared/extract-utils.js && node --check extension/content/extractor.js
 
 bump:
 	@if [ -z "$(V)" ]; then \

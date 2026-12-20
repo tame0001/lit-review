@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **Config Router DI & Typing:** Inject `SettingsDep` (`get_settings()`) and use return type annotations instead of `response_model=` in `backend/app/routers/config.py`.
+- **Makefile & Project Metadata:** Default `make analyze` to `WORKERS ?= 5` (safer for Purdue GenAI's 20 req/min limit), add `make check` (backend/frontend/extension lint, format, type, and syntax checks), include extension unit tests in `make test`, set a proper `pyproject.toml` description, and remove the unused `fonttools` dependency.
+- **Retire Code Audit Checklist:** Remove `CODE_AUDIT.md` (and update links in `README.md` and `CLAIM_CHECKER_SPEC.md`) ahead of upcoming feature work; a fresh file-by-file inspection will follow.
+
+### Fixed
+
+- **Scite DOI Encoding & Fallback Shape:** Percent-encode special characters in DOIs (preserving `/`) for `SciteService` tallies and contrasting snippets requests, and include `"total": 0` in the empty-DOI `get_tallies()` fallback.
+- **Research Focus Config Warning:** Log a warning when reading or parsing `research_focus.json` fails instead of silently ignoring the error.
+- **Frontend Global Styles:** Consolidate duplicate `body` / `html, body` rules in `frontend/src/styles.scss` so background, color, and typography are declared once.
+
+---
+
 ## [0.5.1]
 
 ### Changed

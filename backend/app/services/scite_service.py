@@ -17,10 +17,16 @@ Feature List:
 
 import logging
 from typing import Any
+from urllib.parse import quote
 import httpx2
 from ..config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _encode_doi(doi: str) -> str:
+    """Percent-encode special characters in a DOI while keeping '/' path separators."""
+    return quote(doi.strip(), safe="/")
 
 
 class SciteService:
@@ -40,10 +46,10 @@ class SciteService:
         Works with or without an API key (public tallies endpoint).
         """
         if not doi:
-            return {"supporting": 0, "contrasting": 0, "mentioning": 0}
+            return {"supporting": 0, "contrasting": 0, "mentioning": 0, "total": 0}
 
         try:
-            resp = self.client.get(f"{self.BASE_URL}/tallies/{doi}")
+            resp = self.client.get(f"{self.BASE_URL}/tallies/{_encode_doi(doi)}")
             if resp.status_code == 200:
                 data = resp.json()
                 return {
@@ -67,7 +73,7 @@ class SciteService:
 
         try:
             resp = self.client.get(
-                f"{self.BASE_URL}/citations/{doi}?classification=contrasting"
+                f"{self.BASE_URL}/citations/{_encode_doi(doi)}?classification=contrasting"
             )
             if resp.status_code == 200:
                 data = resp.json()

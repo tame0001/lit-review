@@ -10,12 +10,15 @@ Zero secrets or personal cloud directories stored in repository files.
 import os
 import re
 import json
+import logging
 from datetime import datetime, timezone
 import threading
 from typing import Any
 import keyring
 from pathlib import Path
 from .atomic_io import atomic_write_text
+
+logger = logging.getLogger(__name__)
 
 KEYRING_SERVICE_NAME = "lit-review"
 
@@ -41,8 +44,12 @@ class Settings:
         if self.research_focus_path.exists():
             try:
                 data = json.loads(self.research_focus_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Failed to read research focus config %s: %s",
+                    self.research_focus_path,
+                    exc,
+                )
         focuses = data.get("focuses", [])
         if active_only:
             focuses = [f for f in focuses if f.get("active", True)]
