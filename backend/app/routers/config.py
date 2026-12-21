@@ -1,8 +1,10 @@
-"""Configuration API routes (Multiple Research Focuses management)."""
+"""Configuration API routes (Research Focuses and shared Q&A presets management)."""
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from ..dependencies import SettingsDep
+from ..models.schemas import QaPresetCreateRequest, QaPresetListResponse
+from ..services.paper_qa import normalize_questions
 
 router = APIRouter(prefix="/api/config", tags=["config"])
 
@@ -74,3 +76,31 @@ def update_research_focus(
             status_code=404, detail=f"Research focus '{focus_id}' not found."
         )
     return ResearchFocusListResponse(**updated)
+
+
+@router.get("/qa-presets")
+def list_qa_presets(app_settings: SettingsDep) -> QaPresetListResponse:
+    """List all reusable Q&A question presets stored in qa_presets.json."""
+    return QaPresetListResponse(**app_settings.get_qa_presets())
+
+
+@router.post("/qa-presets")
+def upsert_qa_preset(
+    payload: QaPresetCreateRequest, app_settings: SettingsDep
+) -> QaPresetListResponse:
+    """Create or update a reusable Q&A question preset."""
+    normalized = [q.model_dump() for q in normalize_questions(payload.questions)]
+    return QaPresetListResponse(
+        **app_settings.upsert_qa_preset(payload.name, payload.description, normalized)
+    )
+
+
+@router.delete("/qa-presets/{preset_id}")
+def remove_qa_preset(preset_id: str, app_settings: SettingsDep) -> QaPresetListResponse:
+    """Delete a reusable Q&A question preset by ID."""
+    updated = app_settings.remove_qa_preset(preset_id)
+    if updated is None:
+        raise HTTPException(
+            status_code=404, detail=f"Q&A preset '{preset_id}' not found."
+        )
+    return QaPresetListResponse(**updated)

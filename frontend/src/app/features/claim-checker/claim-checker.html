@@ -1,0 +1,173 @@
+<div class="claim-checker-page">
+  <header class="page-header">
+    <h1 class="page-title">Claim Checker</h1>
+    <p class="page-subtitle">
+      Audit a draft claim or argument against 1–10 papers you have already marked
+      <strong>Read</strong>. Full-text PDFs are required; unread or missing-PDF papers are skipped
+      automatically.
+    </p>
+  </header>
+
+  <mat-card appearance="outlined">
+    <mat-card-content>
+      <div class="form-stack">
+        <div>
+          <h2 class="section-heading">1. Draft Claim or Argument</h2>
+          <mat-form-field appearance="outline" class="claim-field">
+            <mat-label>Claim to verify</mat-label>
+            <textarea
+              matInput
+              rows="4"
+              placeholder="e.g., UAV hyperspectral indices outperform RGB bands for early nitrogen stress detection in maize."
+              [formControl]="claimControl"
+            ></textarea>
+          </mat-form-field>
+        </div>
+
+        <div>
+          <h2 class="section-heading">2. Select Read Papers</h2>
+          @if (loadError(); as err) {
+            <div class="alert-box error-box" role="alert">{{ err }}</div>
+          }
+          <app-paper-selector
+            [papers]="readPapers()"
+            [(selectedPapers)]="selectedPapers"
+            [maxSelected]="10"
+            recommendedHint="1–5 papers recommended (mostly 1–3) · Read papers only"
+            label="Add Read Paper"
+            [disabled]="isChecking()"
+          />
+        </div>
+
+        <div class="actions-row">
+          <button type="button" matButton="filled" [disabled]="!canSubmit()" (click)="runCheck()">
+            <mat-icon aria-hidden="true">fact_check</mat-icon>
+            {{ isChecking() ? 'Checking Papers…' : 'Check Claim' }}
+          </button>
+        </div>
+
+        @if (isChecking()) {
+          <div class="progress-box">
+            <mat-progress-bar mode="indeterminate" aria-label="Checking claim against papers" />
+            <p class="progress-hint">
+              Evaluating each selected paper against its full-text PDF and your Obsidian highlights.
+            </p>
+          </div>
+        }
+
+        @if (checkError(); as err) {
+          <div class="alert-box error-box" role="alert">{{ err }}</div>
+        }
+      </div>
+    </mat-card-content>
+  </mat-card>
+
+  @if (checkResult(); as result) {
+    <section class="results-section" aria-label="Claim check results">
+      <div class="results-header">
+        <h2 class="section-heading">Verdicts ({{ result.papers_checked }} checked)</h2>
+        <p class="meta-line">Sorted from strongest support (+3) to strongest contradiction (−3)</p>
+      </div>
+
+      @if (result.unread_rejected.length > 0) {
+        <div class="alert-box warning-box" role="status">
+          <strong>Unread papers rejected:</strong>
+          {{ result.unread_rejected.join(', ') }} — mark papers as Read before checking them.
+        </div>
+      }
+
+      @if (result.skipped_no_pdf.length > 0) {
+        <div class="alert-box warning-box" role="status">
+          <strong>Skipped (no full-text PDF):</strong>
+          {{ result.skipped_no_pdf.join(', ') }}
+        </div>
+      }
+
+      @if (result.not_found.length > 0) {
+        <div class="alert-box warning-box" role="status">
+          <strong>Not found:</strong> {{ result.not_found.join(', ') }}
+        </div>
+      }
+
+      @if (result.warnings.length > 0) {
+        <div class="alert-box warning-box" role="status">
+          <ul class="warning-list">
+            @for (warning of result.warnings; track warning) {
+              <li>{{ warning }}</li>
+            }
+          </ul>
+        </div>
+      }
+
+      @for (paper of result.results; track paper.key) {
+        <mat-card appearance="outlined">
+          <mat-card-content>
+            <div class="verdict-top">
+              <div class="verdict-heading">
+                <a class="paper-title-link" [routerLink]="['/papers', paper.citekey]">
+                  {{ paper.title }}
+                </a>
+                <div class="badge-row">
+                  <span class="citekey-chip">&#64;{{ paper.citekey }}</span>
+                  <button
+                    type="button"
+                    matButton="text"
+                    class="copy-btn"
+                    [attr.aria-label]="'Copy @' + paper.citekey"
+                    (click)="copyCitekey(paper.citekey)"
+                  >
+                    <mat-icon aria-hidden="true">content_copy</mat-icon>
+                    Copy
+                  </button>
+                  <span class="copy-status" role="status" aria-live="polite">
+                    {{ copyFeedbackMap()[paper.citekey] ?? '' }}
+                  </span>
+                  <span class="author-meta">{{ formatAuthors(paper.authors, paper.year) }}</span>
+                  @if (paper.has_notes) {
+                    <span class="pill notes-pill">Has Notes</span>
+                  }
+                  @if (paper.pdf_truncated) {
+                    <span class="pill warn-pill">PDF truncated</span>
+                  }
+                </div>
+              </div>
+
+              <div
+                class="rating-badge"
+                [class]="'rating-badge tone-' + ratingTone(paper.rating)"
+                [attr.aria-label]="
+                  'Rating ' + formatRating(paper.rating) + ': ' + paper.rating_label
+                "
+              >
+                <span class="rating-score">{{ formatRating(paper.rating) }}</span>
+                <span class="rating-label">{{ paper.rating_label }}</span>
+              </div>
+            </div>
+
+            @if (paper.reasoning) {
+              <p class="reasoning-text">{{ paper.reasoning }}</p>
+            }
+
+            @if (paper.excerpts.length > 0) {
+              <div class="excerpts-list">
+                @for (excerpt of paper.excerpts; track excerpt.quote + $index) {
+                  <app-evidence-quote
+                    [quote]="excerpt.quote"
+                    [page]="excerpt.page"
+                    [section]="excerpt.section"
+                    [source]="excerpt.source"
+                    [relevanceNote]="excerpt.relevance_note"
+                  />
+                }
+              </div>
+            } @else {
+              <p class="meta-line">No direct excerpts returned for this paper.</p>
+            }
+          </mat-card-content>
+        </mat-card>
+      } @empty {
+        <p class="meta-line">No eligible papers produced verdicts.</p>
+      }
+    </section>
+  }
+</div>

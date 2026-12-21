@@ -18,7 +18,6 @@ Design highlights:
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import hashlib
-import html
 import json
 import logging
 from pathlib import Path
@@ -28,7 +27,10 @@ import time
 from typing import Any, Callable, Literal
 
 from ..atomic_io import atomic_write_text
-from .index_service import extract_doi_from_text, normalize_doi
+from .bibliography_parser import (
+    decode_text_bytes as _decode_ris_bytes,
+    parse_ris_records,
+)
 from .llm_service import LLMService, SlidingWindowRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -43,28 +45,7 @@ DEFAULT_MAX_ABSTRACT_CHARS = 2_000
 DEFAULT_MAX_WORKERS = 10
 DEFAULT_RPM = 18
 
-PLACEHOLDER_ABSTRACTS = frozenset(
-    {
-        "",
-        "n/a",
-        "na",
-        "none",
-        "no abstract",
-        "no abstract available",
-        "abstract not available",
-        "not available",
-        "unavailable",
-    }
-)
-
-_RIS_TAG_RE = re.compile(r"^([A-Z0-9]{2})\s{1,2}-(?:\s+(.*)|\s*)$")
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
 _LOCAL_ID_RE = re.compile(r"^\s*(?:P|\[)?(\d+)\]?\s*$", re.IGNORECASE)
-
-_TITLE_TAGS = ("TI", "T1", "CT", "ST")
-_ABSTRACT_TAGS = ("AB", "N2")
-_DOI_DIRECT_TAGS = ("DO", "DI")
-_DOI_FALLBACK_TAGS = ("DO", "DI", "UR", "L1", "M3", "N1", "C3")
 _BATCH_SEPARATOR = "\n---\n"
 
 
@@ -111,138 +92,36 @@ class RisScreeningResult:
     stats: dict[str, Any]
 
 
-def _clean_text(raw: str) -> str:
-    """Decode HTML entities, strip tags, and collapse whitespace."""
-    unescaped = html.unescape(raw)
-    without_tags = _HTML_TAG_RE.sub(" ", unescaped)
-    return " ".join(without_tags.split())
-
-
-def _is_valid_abstract(abstract: str) -> bool:
-    """Return True if the abstract is non-empty and not a known placeholder."""
-    normalized = abstract.strip().lower().rstrip(".!")
-    return normalized not in PLACEHOLDER_ABSTRACTS
-
-
-def _extract_first_tag_text(record: dict[str, list[str]], tags: tuple[str, ...]) -> str:
-    """Return cleaned text for the first present tag in `tags`."""
-    for tag in tags:
-        values = record.get(tag)
-        if not values:
-            continue
-        joined = _clean_text(" ".join(v for v in values if v.strip()))
-        if joined:
-            return joined
-    return ""
-
-
-def _extract_doi(record: dict[str, list[str]]) -> str | None:
-    """Extract and normalize a DOI from direct DOI tags or fallback link/note fields."""
-    for tag in _DOI_DIRECT_TAGS:
-        for val in record.get(tag, []):
-            cleaned = val.strip()
-            if not cleaned:
-                continue
-            doi = normalize_doi(cleaned) or extract_doi_from_text(cleaned)
-            if doi:
-                return doi
-
-    for tag in _DOI_FALLBACK_TAGS:
-        for val in record.get(tag, []):
-            cleaned = val.strip()
-            if not cleaned:
-                continue
-            doi = extract_doi_from_text(cleaned)
-            if doi:
-                return doi
-
-    return None
-
-
-def _build_ris_paper(
-    record_index: int, record: dict[str, list[str]], raw_ris: str = ""
-) -> RisPaper:
-    """Convert raw parsed RIS tag lists into a normalized RisPaper."""
-    title = _extract_first_tag_text(record, _TITLE_TAGS)
-    raw_abstract = _extract_first_tag_text(record, _ABSTRACT_TAGS)
-    abstract = raw_abstract if _is_valid_abstract(raw_abstract) else ""
-    doi = _extract_doi(record)
-
-    if doi is not None:
-        output_id = doi
-        used_title_fallback = False
-    elif title:
-        output_id = title
-        used_title_fallback = True
-    else:
-        output_id = f"[record #{record_index}: missing DOI and title]"
-        used_title_fallback = True
-
-    return RisPaper(
-        record_index=record_index,
-        title=title,
-        abstract=abstract,
-        doi=doi,
-        output_id=output_id,
-        used_title_fallback=used_title_fallback,
-        raw_ris=raw_ris,
-    )
-
-
 def parse_ris_text(text: str) -> RisParseResult:
     """
     Parse raw RIS text without deduplication.
     Splits records into `eligible` (has abstract) and `rejected_no_abstract`.
     """
-    if text.startswith("\ufeff"):
-        text = text[1:]
-
-    raw_records: list[tuple[dict[str, list[str]], list[str]]] = []
-    current: dict[str, list[str]] = {}
-    current_lines: list[str] = []
-    last_tag: str | None = None
-
-    for raw_line in text.splitlines():
-        line = raw_line.rstrip("\r\n")
-        match = _RIS_TAG_RE.match(line)
-        if match:
-            tag = match.group(1)
-            value = (match.group(2) or "").strip()
-
-            if tag == "TY" and current:
-                raw_records.append((current, [*current_lines, "ER  -"]))
-                current = {}
-                current_lines = []
-                last_tag = None
-
-            if tag == "ER":
-                if current:
-                    raw_records.append((current, [*current_lines, line]))
-                    current = {}
-                    current_lines = []
-                last_tag = None
-                continue
-
-            current.setdefault(tag, []).append(value)
-            current_lines.append(line)
-            last_tag = tag
-            continue
-
-        stripped = line.strip()
-        if stripped and current and last_tag is not None:
-            prev = current[last_tag][-1]
-            current[last_tag][-1] = f"{prev} {stripped}" if prev else stripped
-            current_lines.append(line)
-
-    if current:
-        raw_records.append((current, [*current_lines, "ER  -"]))
-
+    records = parse_ris_records(text)
     eligible: list[RisPaper] = []
     rejected_no_abstract: list[RisPaper] = []
     title_fallback_count = 0
 
-    for idx, (record, raw_lines) in enumerate(raw_records, start=1):
-        paper = _build_ris_paper(idx, record, raw_ris="\n".join(raw_lines))
+    for record in records:
+        if record.doi is not None:
+            output_id = record.doi
+            used_title_fallback = False
+        elif record.title:
+            output_id = record.title
+            used_title_fallback = True
+        else:
+            output_id = f"[record #{record.record_index}: missing DOI and title]"
+            used_title_fallback = True
+
+        paper = RisPaper(
+            record_index=record.record_index,
+            title=record.title,
+            abstract=record.abstract,
+            doi=record.doi,
+            output_id=output_id,
+            used_title_fallback=used_title_fallback,
+            raw_ris=record.raw_ris,
+        )
         if paper.abstract:
             eligible.append(paper)
             if paper.used_title_fallback:
@@ -253,19 +132,9 @@ def parse_ris_text(text: str) -> RisParseResult:
     return RisParseResult(
         eligible=eligible,
         rejected_no_abstract=rejected_no_abstract,
-        total_records=len(raw_records),
+        total_records=len(records),
         used_title_fallback=title_fallback_count,
     )
-
-
-def _decode_ris_bytes(data: bytes) -> str:
-    """Decode RIS file bytes supporting UTF-8 BOM, cp1252, and latin-1 fallback."""
-    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
 
 
 def parse_ris_file(path: Path) -> RisParseResult:

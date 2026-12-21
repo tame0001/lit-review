@@ -8,6 +8,8 @@ from ..models.schemas import (
     CitationScreenResponse,
     CitationVerifyRequest,
     CitationVerifyResponse,
+    ClaimCheckRequest,
+    ClaimCheckResponse,
 )
 
 router = APIRouter(prefix="/api/citations", tags=["citations"])
@@ -37,3 +39,16 @@ def verify_citations(
         paper_keys=payload.paper_keys,
     )
     return CitationVerifyResponse(**result)
+
+
+@router.post("/check")
+def check_claim(
+    payload: ClaimCheckRequest,
+    citations: CitationDep,
+) -> ClaimCheckResponse:
+    """Claim Checker: Validate a draft claim against 1–10 selected read papers with full PDF text."""
+    result = citations.check_claim(
+        claim=payload.claim,
+        paper_keys=payload.paper_keys,
+    )
+    return ClaimCheckResponse(**result)

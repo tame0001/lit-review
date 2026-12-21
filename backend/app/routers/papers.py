@@ -2,13 +2,16 @@
 
 from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
-from ..dependencies import IndexDep, ObsidianDep, ZoteroDep
+from ..dependencies import CitationDep, IndexDep, ObsidianDep, ZoteroDep
+from ..exceptions import InvalidCitekeyError, LLMBadResponseError
 from ..services.index_service import IndexService
 from ..services.obsidian_service import ObsidianService
 from ..models.schemas import (
     BonusUpdateRequest,
     BonusUpdateResponse,
     CollectionItem,
+    PaperAskRequest,
+    PaperAskResponse,
     PaperDetailResponse,
     PaperLookupMatch,
     PaperLookupRequest,
@@ -168,3 +171,21 @@ def update_paper_status(
 
     idx.update_status(citekey, payload.status)
     return StatusUpdateResponse(citekey=citekey, status=payload.status)
+
+
+@router.post("/{citekey}/ask")
+def ask_paper_questions(
+    citekey: str,
+    payload: PaperAskRequest,
+    citations: CitationDep,
+) -> PaperAskResponse:
+    """Answer structured factual questions about a single paper (ephemeral, abstract fallback)."""
+    try:
+        result = citations.ask_paper(citekey, payload.questions)
+    except (InvalidCitekeyError, LLMBadResponseError):
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Paper '@{citekey}' not found.")
+    return PaperAskResponse(**result)

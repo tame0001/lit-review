@@ -1,0 +1,73 @@
+<div class="paper-selector">
+  <div class="selector-meta-row">
+    <p class="selector-hint">
+      <strong>{{ selectedPapers().length }} / {{ maxSelected() }}</strong> selected
+      @if (recommendedHint()) {
+        <span>· {{ recommendedHint() }}</span>
+      }
+    </p>
+    @if (selectedPapers().length > 0) {
+      <button type="button" matButton="text" [disabled]="disabled()" (click)="clearAll()">
+        Clear selection
+      </button>
+    }
+  </div>
+
+  <mat-form-field appearance="outline" class="selector-field">
+    <mat-label>{{ label() }}</mat-label>
+    <input
+      matInput
+      type="text"
+      [placeholder]="placeholder()"
+      [formControl]="searchControl"
+      [matAutocomplete]="paperAuto"
+      [readonly]="disabled() || isAtLimit()"
+      [attr.aria-disabled]="disabled() || isAtLimit()"
+      (input)="onSearchInput($event)"
+    />
+    <mat-autocomplete
+      #paperAuto="matAutocomplete"
+      [displayWith]="displayPaperOption"
+      (optionSelected)="onOptionSelected($event)"
+    >
+      @for (paper of filteredPapers(); track paper.key) {
+        <mat-option [value]="paper">
+          <span class="option-title">{{ paper.title }}</span>
+          <span class="option-meta">
+            &#64;{{ paper.citekey }} · {{ formatAuthors(paper.authors, paper.year) }}
+          </span>
+        </mat-option>
+      } @empty {
+        <mat-option disabled>No matching eligible papers found.</mat-option>
+      }
+    </mat-autocomplete>
+    @if (isAtLimit()) {
+      <mat-hint
+        >Maximum of {{ maxSelected() }} papers selected. Remove one to add another.</mat-hint
+      >
+    }
+  </mat-form-field>
+
+  @if (selectedPapers().length > 0) {
+    <ul class="selected-list" aria-label="Selected papers">
+      @for (paper of selectedPapers(); track paper.key) {
+        <li class="selected-chip">
+          <div class="chip-body">
+            <span class="chip-citekey">&#64;{{ paper.citekey }}</span>
+            <span class="chip-title">{{ paper.title }}</span>
+          </div>
+          <button
+            type="button"
+            matIconButton
+            class="chip-remove"
+            [disabled]="disabled()"
+            [attr.aria-label]="'Remove @' + paper.citekey"
+            (click)="removePaper(paper.key)"
+          >
+            <mat-icon aria-hidden="true">close</mat-icon>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+</div>

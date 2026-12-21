@@ -21,7 +21,7 @@ from .exceptions import (
     ZoteroUnavailableError,
 )
 from .models.schemas import HealthResponse
-from .routers import papers, sync, config, citations
+from .routers import papers, sync, config, citations, scoping
 
 
 def _load_app_version() -> str:
@@ -57,6 +57,7 @@ app.include_router(papers.router)
 app.include_router(sync.router)
 app.include_router(config.router)
 app.include_router(citations.router)
+app.include_router(scoping.router)
 
 
 @app.exception_handler(InvalidCitekeyError)

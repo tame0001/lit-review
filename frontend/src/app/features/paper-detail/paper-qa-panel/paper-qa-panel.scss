@@ -1,0 +1,127 @@
+.qa-panel {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+.qa-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+
+.qa-body,
+.qa-results,
+.answers-list {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.qa-body {
+  padding-top: 0.4rem;
+}
+
+.qa-actions,
+.results-header,
+.source-badges,
+.copy-wrap,
+.answer-top,
+.selected-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.results-header,
+.answer-top {
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.ephemeral-note {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.copy-status {
+  font-size: 0.8rem;
+  color: var(--success);
+}
+
+.answer-card {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  display: grid;
+  gap: 0.55rem;
+}
+
+.answer-question {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.answer-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.source-pill,
+.option-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.warn-pill,
+.status-partial {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.status-found {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.status-not_reported {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.alert-box {
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+}
+
+.error-box {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.warning-box {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.warning-list {
+  margin: 0;
+  padding-left: 1.1rem;
+}

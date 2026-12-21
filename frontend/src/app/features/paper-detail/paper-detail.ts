@@ -12,6 +12,7 @@ import { combineLatest } from 'rxjs';
 import { PaperDetailResponse } from '../../core/models/paper.model';
 import { ApiClient } from '../../core/services/api-client';
 import { InlineToken, InlineTokens } from './inline-tokens';
+import { PaperQaPanel } from './paper-qa-panel/paper-qa-panel';
 
 export type { InlineToken };
 
@@ -42,6 +43,7 @@ export interface ParsedSection {
     MatProgressBarModule,
     MatSnackBarModule,
     InlineTokens,
+    PaperQaPanel,
   ],
   templateUrl: './paper-detail.html',
   styleUrl: './paper-detail.scss',

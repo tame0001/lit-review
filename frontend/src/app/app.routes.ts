@@ -14,6 +14,12 @@ export const routes: Routes = [
     title: 'Citation Finder — Lit Review',
   },
   {
+    path: 'claim-checker',
+    loadComponent: () =>
+      import('./features/claim-checker/claim-checker').then((m) => m.ClaimChecker),
+    title: 'Claim Checker — Lit Review',
+  },
+  {
     path: 'focuses',
     loadComponent: () =>
       import('./features/research-focuses/research-focuses').then((m) => m.ResearchFocuses),

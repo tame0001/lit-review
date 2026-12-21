@@ -36,7 +36,9 @@ class Settings:
         )
         self.zotero_library_type: str = os.environ.get("ZOTERO_LIBRARY_TYPE", "user")
         self.research_focus_path: Path = DATA_DIR / "research_focus.json"
+        self.qa_presets_path: Path = DATA_DIR / "qa_presets.json"
         self._focus_lock = threading.Lock()
+        self._presets_lock = threading.Lock()
 
     def get_research_focuses(self, active_only: bool = False) -> dict[str, Any]:
         """Read all research focuses from research_focus.json."""
@@ -103,6 +105,58 @@ class Settings:
             if not found:
                 return None
             return self._save_research_focuses(updated)
+
+    def get_qa_presets(self) -> dict[str, Any]:
+        """Read all shared Q&A question presets from qa_presets.json."""
+        data: dict[str, Any] = {"presets": [], "updated_at": ""}
+        if self.qa_presets_path.exists():
+            try:
+                data = json.loads(self.qa_presets_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logger.warning(
+                    "Failed to read Q&A presets config %s: %s",
+                    self.qa_presets_path,
+                    exc,
+                )
+        presets = data.get("presets", [])
+        return {"presets": presets, "updated_at": data.get("updated_at", "")}
+
+    def _save_qa_presets(self, presets: list[dict[str, Any]]) -> dict[str, Any]:
+        data = {
+            "presets": presets,
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        atomic_write_text(self.qa_presets_path, json.dumps(data, indent=2) + "\n")
+        return data
+
+    def upsert_qa_preset(
+        self,
+        name: str,
+        description: str,
+        questions: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Create or update a shared Q&A preset by slugified ID."""
+        preset_id = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "preset"
+        new_entry = {
+            "id": preset_id,
+            "name": name.strip(),
+            "description": description.strip(),
+            "questions": questions,
+        }
+        with self._presets_lock:
+            presets = self.get_qa_presets()["presets"]
+            updated = [p for p in presets if p.get("id") != preset_id]
+            updated.append(new_entry)
+            return self._save_qa_presets(updated)
+
+    def remove_qa_preset(self, preset_id: str) -> dict[str, Any] | None:
+        """Remove a shared Q&A preset by ID; return None if not found."""
+        with self._presets_lock:
+            presets = self.get_qa_presets()["presets"]
+            remaining = [p for p in presets if p.get("id") != preset_id]
+            if len(remaining) == len(presets):
+                return None
+            return self._save_qa_presets(remaining)
 
     @property
     def zotero_api_key(self) -> str | None:

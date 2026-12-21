@@ -1,0 +1,171 @@
+.claim-checker-page,
+.form-stack,
+.results-section,
+.excerpts-list {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.excerpts-list {
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+
+.page-subtitle,
+.meta-line,
+.progress-hint {
+  margin: 0.25rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.section-heading {
+  margin: 0 0 0.65rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.claim-field {
+  width: 100%;
+}
+
+.actions-row,
+.results-header,
+.verdict-top,
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.results-header,
+.verdict-top {
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.verdict-heading {
+  flex: 1 1 340px;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.paper-title-link {
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.paper-title-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.citekey-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 0.14rem 0.45rem;
+  border-radius: var(--radius-sm);
+}
+
+.copy-status {
+  font-size: 0.78rem;
+  color: var(--success);
+}
+
+.author-meta {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.notes-pill {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.warn-pill {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.rating-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rating-score {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1rem;
+}
+
+.rating-label {
+  font-size: 0.82rem;
+}
+
+.tone-support {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.tone-neutral {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.tone-contradict {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.reasoning-text {
+  margin: 0.8rem 0 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.alert-box {
+  padding: 0.7rem 0.95rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+}
+
+.error-box {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.warning-box {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.warning-list {
+  margin: 0;
+  padding-left: 1.1rem;
+}

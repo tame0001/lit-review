@@ -6,10 +6,14 @@ import {
   BonusUpdateResponse,
   CitationScreenResponse,
   CitationVerifyResponse,
+  ClaimCheckResponse,
   CollectionItem,
   HealthStatus,
+  PaperAskResponse,
   PaperDetailResponse,
   PaperSummary,
+  QaPresetListResponse,
+  QuestionSpec,
   ResearchFocusListResponse,
   StatusUpdateResponse,
   SyncAllResponse,
@@ -124,5 +128,41 @@ export class ApiClient {
       claim,
       paper_keys: paperKeys,
     });
+  }
+
+  checkClaim(claim: string, paperKeys: string[]): Observable<ClaimCheckResponse> {
+    return this.http.post<ClaimCheckResponse>(`${this.baseUrl}/citations/check`, {
+      claim,
+      paper_keys: paperKeys,
+    });
+  }
+
+  getQaPresets(): Observable<QaPresetListResponse> {
+    return this.http.get<QaPresetListResponse>(`${this.baseUrl}/config/qa-presets`);
+  }
+
+  upsertQaPreset(
+    name: string,
+    description: string,
+    questions: QuestionSpec[],
+  ): Observable<QaPresetListResponse> {
+    return this.http.post<QaPresetListResponse>(`${this.baseUrl}/config/qa-presets`, {
+      name,
+      description,
+      questions,
+    });
+  }
+
+  deleteQaPreset(presetId: string): Observable<QaPresetListResponse> {
+    return this.http.delete<QaPresetListResponse>(
+      `${this.baseUrl}/config/qa-presets/${encodeURIComponent(presetId)}`,
+    );
+  }
+
+  askPaper(citekey: string, questions: QuestionSpec[]): Observable<PaperAskResponse> {
+    return this.http.post<PaperAskResponse>(
+      `${this.baseUrl}/papers/${encodeURIComponent(citekey)}/ask`,
+      { questions },
+    );
   }
 }

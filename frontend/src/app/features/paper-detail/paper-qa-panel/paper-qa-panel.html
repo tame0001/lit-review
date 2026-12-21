@@ -1,0 +1,111 @@
+<mat-expansion-panel
+  class="qa-panel"
+  [expanded]="expanded()"
+  (opened)="onPanelOpened()"
+  (closed)="expanded.set(false)"
+>
+  <mat-expansion-panel-header>
+    <mat-panel-title class="qa-panel-title">
+      <mat-icon aria-hidden="true">quiz</mat-icon>
+      <span>Ask this Paper</span>
+    </mat-panel-title>
+    <mat-panel-description>Fact-check questions</mat-panel-description>
+  </mat-expansion-panel-header>
+
+  <div class="qa-body">
+    @if (presetError(); as err) {
+      <div class="alert-box warning-box" role="status">{{ err }}</div>
+    }
+
+    <app-question-editor
+      [(questions)]="questions"
+      [presets]="presets()"
+      [disabled]="isAsking()"
+      (savePreset)="onSavePreset($event)"
+      (deletePreset)="onDeletePreset($event)"
+    />
+
+    <div class="qa-actions">
+      <button type="button" matButton="filled" [disabled]="!canAsk()" (click)="runAsk()">
+        <mat-icon aria-hidden="true">auto_awesome</mat-icon>
+        {{ isAsking() ? 'Checking Paper…' : 'Ask Paper' }}
+      </button>
+      <span class="ephemeral-note">
+        Results are temporary and never overwrite your Obsidian notes.
+      </span>
+    </div>
+
+    @if (isAsking()) {
+      <mat-progress-bar mode="indeterminate" aria-label="Extracting answers from paper" />
+    }
+
+    @if (askError(); as err) {
+      <div class="alert-box error-box" role="alert">{{ err }}</div>
+    }
+
+    @if (askResult(); as result) {
+      <div class="qa-results">
+        <div class="results-header">
+          <div class="source-badges">
+            <span class="pill source-pill">Evidence: {{ result.evidence_source }}</span>
+            @if (result.pdf_truncated) {
+              <span class="pill warn-pill">PDF truncated</span>
+            }
+          </div>
+
+          <div class="copy-wrap">
+            <button type="button" matButton="outlined" (click)="copyMarkdown()">
+              <mat-icon aria-hidden="true">content_copy</mat-icon>
+              Copy as Markdown
+            </button>
+            <span class="copy-status" role="status" aria-live="polite">{{ copyStatus() }}</span>
+          </div>
+        </div>
+
+        @if (result.evidence_source === 'abstract') {
+          <div class="alert-box warning-box" role="status">
+            <strong>Abstract only</strong> — PDF full text unavailable; missing facts are marked
+            <em>Not reported</em>.
+          </div>
+        }
+
+        @if (result.warnings.length > 0) {
+          <div class="alert-box warning-box" role="status">
+            <ul class="warning-list">
+              @for (warning of result.warnings; track warning) {
+                <li>{{ warning }}</li>
+              }
+            </ul>
+          </div>
+        }
+
+        <div class="answers-list">
+          @for (ans of result.answers; track ans.question_id) {
+            <article class="answer-card">
+              <div class="answer-top">
+                <h3 class="answer-question">{{ ans.question }}</h3>
+                <span class="pill" [class]="'pill status-' + ans.status">
+                  {{ statusLabel(ans.status) }}
+                </span>
+              </div>
+
+              @if (ans.selected_options.length > 0) {
+                <div class="selected-options">
+                  @for (opt of ans.selected_options; track opt) {
+                    <span class="pill option-pill">{{ opt }}</span>
+                  }
+                </div>
+              }
+
+              <p class="answer-text">{{ ans.answer }}</p>
+
+              @if (ans.quote) {
+                <app-evidence-quote [quote]="ans.quote" [page]="ans.page" [source]="ans.source" />
+              }
+            </article>
+          }
+        </div>
+      </div>
+    }
+  </div>
+</mat-expansion-panel>

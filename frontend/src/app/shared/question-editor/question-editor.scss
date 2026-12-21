@@ -1,0 +1,112 @@
+.question-editor,
+.questions-list,
+.options-block {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.preset-bar,
+.save-preset-row,
+.option-input-row,
+.editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.preset-select {
+  flex: 1 1 240px;
+}
+
+.preset-actions,
+.option-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.preset-name-field {
+  flex: 1 1 200px;
+}
+
+.preset-desc-field {
+  flex: 2 1 260px;
+}
+
+.question-card {
+  margin: 0;
+  padding: 0.85rem 1rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  display: grid;
+  gap: 0.6rem;
+}
+
+.question-legend {
+  padding: 0 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.question-top-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.question-text-field,
+.guidance-field,
+.option-draft-field {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.option-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.option-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.35rem 0.15rem 0.6rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.option-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0.1rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 999px;
+}
+
+.option-remove mat-icon {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+}
+
+.empty-hint,
+.count-label {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}

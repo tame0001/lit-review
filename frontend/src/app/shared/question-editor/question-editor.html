@@ -1,0 +1,188 @@
+<div class="question-editor">
+  @if (showPresets()) {
+    <div class="preset-bar">
+      <mat-form-field appearance="outline" class="preset-select">
+        <mat-label>Load question preset</mat-label>
+        <mat-select
+          [value]="selectedPresetId()"
+          [disabled]="disabled() || presets().length === 0"
+          (selectionChange)="onLoadPreset($event.value)"
+        >
+          @for (preset of presets(); track preset.id) {
+            <mat-option [value]="preset.id">
+              {{ preset.name }} ({{ preset.questions.length }})
+            </mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <div class="preset-actions">
+        <button
+          type="button"
+          matButton="outlined"
+          [disabled]="disabled() || !hasValidQuestions()"
+          (click)="showSaveRow.set(!showSaveRow())"
+        >
+          <mat-icon aria-hidden="true">bookmark_add</mat-icon>
+          Save as Preset
+        </button>
+        @if (selectedPresetId()) {
+          <button
+            type="button"
+            matButton="text"
+            [disabled]="disabled()"
+            (click)="onDeleteSelectedPreset()"
+          >
+            Delete Preset
+          </button>
+        }
+      </div>
+    </div>
+
+    @if (showSaveRow()) {
+      <div class="save-preset-row">
+        <mat-form-field appearance="outline" class="preset-name-field">
+          <mat-label>Preset name</mat-label>
+          <input
+            matInput
+            type="text"
+            placeholder="e.g., Literature Review Check"
+            [formControl]="presetNameControl"
+          />
+        </mat-form-field>
+        <mat-form-field appearance="outline" class="preset-desc-field">
+          <mat-label>Description (optional)</mat-label>
+          <input matInput type="text" [formControl]="presetDescControl" />
+        </mat-form-field>
+        <button
+          type="button"
+          matButton="filled"
+          [disabled]="presetNameControl.value.trim().length < 2 || !hasValidQuestions()"
+          (click)="submitSavePreset()"
+        >
+          Save
+        </button>
+      </div>
+    }
+  }
+
+  <div class="questions-list">
+    @for (q of questions(); track $index; let i = $index) {
+      <fieldset class="question-card">
+        <legend class="question-legend">Question {{ i + 1 }}</legend>
+
+        <div class="question-top-row">
+          <mat-form-field appearance="outline" class="question-text-field">
+            <mat-label>Question</mat-label>
+            <input
+              matInput
+              type="text"
+              placeholder="e.g., What is the study type?"
+              [value]="q.question"
+              [disabled]="disabled()"
+              (input)="onQuestionInput(i, $event)"
+            />
+          </mat-form-field>
+
+          <button
+            type="button"
+            matIconButton
+            [disabled]="disabled()"
+            [attr.aria-label]="'Remove question ' + (i + 1)"
+            (click)="removeQuestion(i)"
+          >
+            <mat-icon aria-hidden="true">delete</mat-icon>
+          </button>
+        </div>
+
+        <mat-form-field appearance="outline" class="guidance-field">
+          <mat-label>Guidance (optional)</mat-label>
+          <input
+            matInput
+            type="text"
+            placeholder="e.g., Return an integer count if reported"
+            [value]="q.guidance"
+            [disabled]="disabled()"
+            (input)="onGuidanceInput(i, $event)"
+          />
+        </mat-form-field>
+
+        <div class="options-block">
+          <div class="option-input-row">
+            <mat-form-field appearance="outline" class="option-draft-field">
+              <mat-label>Controlled answer option (optional)</mat-label>
+              <input
+                matInput
+                type="text"
+                placeholder="e.g., Systematic Review"
+                [value]="optionDrafts()[i] ?? ''"
+                [disabled]="disabled()"
+                (input)="onOptionDraftInput(i, $event)"
+                (keydown.enter)="$event.preventDefault(); addOption(i)"
+              />
+            </mat-form-field>
+            <button
+              type="button"
+              matButton="outlined"
+              [disabled]="disabled() || !(optionDrafts()[i] ?? '').trim()"
+              (click)="addOption(i)"
+            >
+              Add Option
+            </button>
+          </div>
+
+          @if (q.options.length > 0) {
+            <ul class="option-chips" [attr.aria-label]="'Options for question ' + (i + 1)">
+              @for (opt of q.options; track opt; let j = $index) {
+                <li class="option-chip">
+                  <span>{{ opt }}</span>
+                  <button
+                    type="button"
+                    class="option-remove"
+                    [disabled]="disabled()"
+                    [attr.aria-label]="'Remove option ' + opt"
+                    (click)="removeOption(i, j)"
+                  >
+                    <mat-icon aria-hidden="true">close</mat-icon>
+                  </button>
+                </li>
+              }
+            </ul>
+
+            <div class="option-toggles">
+              <mat-slide-toggle
+                [checked]="q.multi_select"
+                [disabled]="disabled()"
+                (change)="updateQuestionField(i, { multi_select: $event.checked })"
+              >
+                Multi-select
+              </mat-slide-toggle>
+              <mat-slide-toggle
+                [checked]="q.allow_other"
+                [disabled]="disabled()"
+                (change)="updateQuestionField(i, { allow_other: $event.checked })"
+              >
+                Allow "Other"
+              </mat-slide-toggle>
+            </div>
+          }
+        </div>
+      </fieldset>
+    } @empty {
+      <p class="empty-hint">No questions yet. Add a question or load a saved preset.</p>
+    }
+  </div>
+
+  <div class="editor-footer">
+    <button
+      type="button"
+      matButton="outlined"
+      [disabled]="!canAddQuestion()"
+      (click)="addQuestion()"
+    >
+      <mat-icon aria-hidden="true">add</mat-icon>
+      Add Question
+    </button>
+    <span class="count-label">{{ questions().length }} / {{ maxQuestions() }}</span>
+  </div>
+</div>

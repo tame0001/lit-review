@@ -139,3 +139,77 @@ export interface CitationVerifyResponse {
   results: CitationVerifiedPaper[];
   warnings?: string[];
 }
+
+export interface ClaimCheckExcerpt {
+  quote: string;
+  page: string | null;
+  section: string;
+  source: 'full-text' | 'my-notes';
+  relevance_note: string;
+}
+
+export interface ClaimCheckPaperResult {
+  key: string;
+  citekey: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  has_notes: boolean;
+  pdf_truncated: boolean;
+  rating: number;
+  rating_label: string;
+  reasoning: string;
+  excerpts: ClaimCheckExcerpt[];
+}
+
+export interface ClaimCheckResponse {
+  claim: string;
+  papers_checked: number;
+  not_found: string[];
+  unread_rejected: string[];
+  skipped_no_pdf: string[];
+  warnings: string[];
+  results: ClaimCheckPaperResult[];
+}
+
+export interface QuestionSpec {
+  id?: string | null;
+  question: string;
+  options: string[];
+  allow_other: boolean;
+  multi_select: boolean;
+  guidance: string;
+}
+
+export interface QuestionAnswer {
+  question_id: string;
+  question: string;
+  answer: string;
+  selected_options: string[];
+  status: 'found' | 'partial' | 'not_reported';
+  quote: string | null;
+  page: string | null;
+  source: 'full-text' | 'my-notes' | 'abstract';
+}
+
+export interface QaPresetItem {
+  id: string;
+  name: string;
+  description: string;
+  questions: QuestionSpec[];
+}
+
+export interface QaPresetListResponse {
+  presets: QaPresetItem[];
+  updated_at: string;
+}
+
+export interface PaperAskResponse {
+  key: string | null;
+  citekey: string;
+  title: string;
+  evidence_source: 'full-text' | 'my-notes' | 'abstract';
+  pdf_truncated: boolean;
+  warnings: string[];
+  answers: QuestionAnswer[];
+}

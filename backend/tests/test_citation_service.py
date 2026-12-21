@@ -920,7 +920,7 @@ class TestCitationServiceStage2(unittest.TestCase):
             llm_service=mock_llm,
             zotero_service=mock_zot,
         )
-        with self.assertLogs("app.services.citation_service", level="WARNING") as cm:
+        with self.assertLogs("app.services", level="WARNING") as cm:
             res = svc.verify_citations("Test claim", ["KV1", "KV2"])
 
         self.assertEqual(res["papers_verified"], 1)
@@ -1138,3 +1138,272 @@ class TestCitationRouter(unittest.TestCase):
         finally:
             for fn in factories:
                 fn.cache_clear()
+
+
+class TestClaimChecker(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.obs = ObsidianService(self.root / "vault")
+        self.idx = IndexService(self.root / "index.db")
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        app.dependency_overrides.pop(get_citation_service, None)
+        self.tmp.cleanup()
+
+    def _upsert_paper(self, key: str, citekey: str, *, status: str = "read") -> None:
+        self.idx.upsert_papers(
+            [
+                {
+                    "key": key,
+                    "citekey": citekey,
+                    "title": f"Title {citekey}",
+                    "authors": ["Doe, J."],
+                    "year": 2025,
+                    "status": status,
+                    "has_obsidian_note": True,
+                }
+            ]
+        )
+
+    def _write_note(self, citekey: str, personal_notes: str = "") -> None:
+        note_dir = self.obs.lit_dir
+        note_dir.mkdir(parents=True, exist_ok=True)
+        body = f"> [!ABSTRACT]\n> Abstract for {citekey}.\n"
+        if personal_notes:
+            body += f"\n{ObsidianService.PERSONAL_NOTES_HEADER}\n{personal_notes}\n"
+        (note_dir / f"@{citekey}.md").write_text(body, encoding="utf-8")
+
+    def test_parse_signed_rating(self):
+        self.assertEqual(CitationService._parse_signed_rating(3), 3)
+        self.assertEqual(CitationService._parse_signed_rating(-2), -2)
+        self.assertEqual(CitationService._parse_signed_rating(1.6), 2)
+        self.assertEqual(CitationService._parse_signed_rating("+3"), 3)
+        self.assertEqual(CitationService._parse_signed_rating("- 2/3"), -2)
+        self.assertEqual(CitationService._parse_signed_rating(-5), -3)
+        self.assertEqual(CitationService._parse_signed_rating(9), 3)
+        self.assertEqual(CitationService._parse_signed_rating(True), 0)
+        self.assertEqual(CitationService._parse_signed_rating("neutral"), 0)
+        self.assertEqual(CitationService._parse_signed_rating(None), 0)
+
+    def test_guardrails_unread_and_missing_pdf_never_call_llm(self):
+        self._upsert_paper("READ1", "readPdfOk", status="read")
+        self._upsert_paper("READ2", "readNoPdf", status="read")
+        self._upsert_paper("UNREAD1", "unreadPaper", status="unread")
+        self._write_note("readPdfOk", personal_notes="Key finding noted.")
+        self._write_note("readNoPdf")
+        self._write_note("unreadPaper")
+
+        mock_zot = MagicMock()
+        long_pdf = "[Page 1]\n" + ("Detailed empirical result. " * 30)
+        mock_zot.get_pdf_full_text.side_effect = lambda key, max_chars=150_000: (
+            long_pdf if key == "READ1" else "Short PDF"
+        )
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(i) for i in items
+        ]
+        mock_llm.chat_json.return_value = {
+            "rating": 2,
+            "reasoning": "Moderately supports the claim.",
+            "excerpts": [],
+        }
+
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
+        )
+        res = svc.check_claim("Test claim", ["READ1", "READ2", "UNREAD1", "MISSING"])
+
+        self.assertEqual(res["papers_checked"], 1)
+        self.assertEqual(res["not_found"], ["MISSING"])
+        self.assertEqual(res["unread_rejected"], ["unreadPaper"])
+        self.assertEqual(res["skipped_no_pdf"], ["readNoPdf"])
+        self.assertEqual(len(res["warnings"]), 1)
+        self.assertIn("readNoPdf", res["warnings"][0])
+        self.assertEqual(mock_llm.chat_json.call_count, 1)
+        # Unread paper never fetched from Zotero either
+        checked_zot_keys = [
+            c.args[0] for c in mock_zot.get_pdf_full_text.call_args_list
+        ]
+        self.assertNotIn("UNREAD1", checked_zot_keys)
+
+    def test_sorting_labels_excerpts_cap_and_truncation(self):
+        self._upsert_paper("C1", "contraPaper", status="read")
+        self._upsert_paper("C2", "supportPaper", status="read")
+        self._write_note("contraPaper")
+        self._write_note("supportPaper", personal_notes="Direct evidence.")
+
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.side_effect = lambda key, max_chars=150_000: (
+            ("x" * 150_000)
+            if key == "C2"
+            else ("[Page 1]\n" + ("Contra evidence text. " * 30))
+        )
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(i) for i in items
+        ]
+
+        many_excerpts = [
+            {
+                "quote": f"Excerpt {i} ([p. {i}](zotero://open-pdf/C2?page={i})) zotero://x",
+                "page": str(i),
+                "section": "Results",
+                "source": "full-text" if i % 2 == 0 else "abstract",
+                "relevance_note": f"Note {i}",
+            }
+            for i in range(1, 9)
+        ]
+        mock_llm.chat_json.side_effect = [
+            {
+                "rating": -2,
+                "reasoning": "Conflicts with the claim.",
+                "excerpts": [
+                    {
+                        "quote": "Contrary quote.",
+                        "page": "Page 4",
+                        "section": "Discussion",
+                        "source": "my-notes",
+                        "relevance_note": "Shows edge case.",
+                    }
+                ],
+            },
+            {
+                "rating": 3,
+                "reasoning": "Direct strong evidence.",
+                "excerpts": many_excerpts,
+            },
+        ]
+
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
+        )
+        res = svc.check_claim("Claim X", ["C1", "C2"])
+
+        self.assertEqual(res["papers_checked"], 2)
+        self.assertEqual(
+            [r["citekey"] for r in res["results"]], ["supportPaper", "contraPaper"]
+        )
+        top = res["results"][0]
+        bottom = res["results"][1]
+        self.assertEqual(top["rating"], 3)
+        self.assertEqual(top["rating_label"], "Strongly Supports")
+        self.assertTrue(top["pdf_truncated"])
+        self.assertEqual(len(top["excerpts"]), 6)
+        self.assertNotIn("zotero://", top["excerpts"][0]["quote"])
+        self.assertEqual(top["excerpts"][0]["source"], "full-text")
+        self.assertEqual(top["excerpts"][0]["page"], "p. 1")
+
+        self.assertEqual(bottom["rating"], -2)
+        self.assertEqual(bottom["rating_label"], "Moderately Contradicts")
+        self.assertFalse(bottom["pdf_truncated"])
+        self.assertEqual(bottom["excerpts"][0]["page"], "p. 4")
+        self.assertEqual(bottom["excerpts"][0]["source"], "my-notes")
+
+    def test_partial_failure_isolation_and_all_fail_raises(self):
+        self._upsert_paper("F1", "okPaper", status="read")
+        self._upsert_paper("F2", "failPaper", status="read")
+        self._write_note("okPaper")
+        self._write_note("failPaper")
+
+        mock_zot = MagicMock()
+        mock_zot.get_pdf_full_text.return_value = "[Page 1]\n" + ("Valid text. " * 60)
+        mock_llm = MagicMock()
+        mock_llm.run_parallel.side_effect = lambda items, fn, max_workers=10: [
+            fn(i) for i in items
+        ]
+        mock_llm.chat_json.side_effect = [
+            {"rating": 1, "reasoning": "Weakly supports.", "excerpts": []},
+            ValueError("Bad JSON"),
+        ]
+
+        svc = CitationService(
+            index_service=self.idx,
+            obsidian_service=self.obs,
+            llm_service=mock_llm,
+            zotero_service=mock_zot,
+        )
+        with self.assertLogs("app.services.citation_service", level="WARNING"):
+            res = svc.check_claim("Claim Y", ["F1", "F2"])
+        self.assertEqual(res["papers_checked"], 1)
+        self.assertEqual(len(res["warnings"]), 1)
+        self.assertIn("failPaper", res["warnings"][0])
+
+        mock_llm.chat_json.side_effect = [
+            RuntimeError("GenAI offline"),
+            RuntimeError("GenAI offline"),
+        ]
+        with self.assertLogs("app.services.citation_service", level="WARNING"):
+            with self.assertRaises(RuntimeError):
+                svc.check_claim("Claim Y", ["F1", "F2"])
+
+    def test_check_claim_router_happy_validation_and_error_mapping(self):
+        mock_svc = MagicMock()
+        mock_svc.check_claim.return_value = {
+            "claim": "Draft claim",
+            "papers_checked": 1,
+            "not_found": [],
+            "unread_rejected": ["u1"],
+            "skipped_no_pdf": [],
+            "warnings": [],
+            "results": [
+                {
+                    "key": "K1",
+                    "citekey": "smith2025",
+                    "title": "Study",
+                    "authors": ["Smith, A."],
+                    "year": 2025,
+                    "has_notes": True,
+                    "pdf_truncated": False,
+                    "rating": 2,
+                    "rating_label": "Moderately Supports",
+                    "reasoning": "Matches conditions.",
+                    "excerpts": [
+                        {
+                            "quote": "Exact text.",
+                            "page": "p. 3",
+                            "section": "Results",
+                            "source": "full-text",
+                            "relevance_note": "Direct finding.",
+                        }
+                    ],
+                }
+            ],
+        }
+        app.dependency_overrides[get_citation_service] = lambda: mock_svc
+
+        ok = self.client.post(
+            "/api/citations/check",
+            json={"claim": "Draft claim", "paper_keys": ["K1"]},
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json()["results"][0]["rating_label"], "Moderately Supports")
+
+        # > 10 papers rejected by schema validation (422)
+        too_many = self.client.post(
+            "/api/citations/check",
+            json={"claim": "Draft claim", "paper_keys": [f"K{i}" for i in range(11)]},
+        )
+        self.assertEqual(too_many.status_code, 422)
+
+        # Empty claim rejected (422)
+        empty_claim = self.client.post(
+            "/api/citations/check",
+            json={"claim": "   ", "paper_keys": ["K1"]},
+        )
+        self.assertEqual(empty_claim.status_code, 422)
+
+        # LLMUnavailableError maps to 503 via centralized handler
+        mock_svc.check_claim.side_effect = LLMUnavailableError("GenAI down")
+        err = self.client.post(
+            "/api/citations/check",
+            json={"claim": "Draft claim", "paper_keys": ["K1"]},
+        )
+        self.assertEqual(err.status_code, 503)

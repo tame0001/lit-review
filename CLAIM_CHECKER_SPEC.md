@@ -275,7 +275,7 @@ Dedicated SQLite WAL database **separate from `.lit_review_index.db`** so `Index
 
 ### 6.2 Import, Deduplication & Quarantine (`POST /api/scoping/sessions`)
 
-- Accepts multipart upload of a `.ris` or `.bib` file plus session `name`, optional `screening_query`, and optional initial `questions_json` (or `preset_id` copied from `qa_presets.json`).
+- Accepts JSON upload (`filename` + `content` UTF-8 text or `content_base64` raw bytes for CP1252 fidelity — avoiding a `python-multipart` dependency) plus session `name`, optional `screening_query`, optional initial `questions`, and `lookahead` (default `5`).
 - Uses `bibliography_parser.py` to:
   1. Parse all records.
   2. **Auto-deduplicate** by normalized DOI, then normalized title (keeping the record with a valid abstract / DOI).
@@ -330,18 +330,18 @@ Once Scoping Review Stage A, Stage B, CSV export, and `.ris` exports are verifie
 Each batch should pass `uv run ruff format backend`, `uv run ruff check backend`, `uv run pyright`, and `PYTHONPATH=backend uv run python -m unittest discover -s backend/tests -v` (plus frontend checks for Phase D).
 
 ### Phase A — Shared Backend Core
-- [ ] **Batch A1 (`paper_evidence.py` + `CitationService` refactor):** Extract `PaperEvidence`, `load_library_evidence()`, `from_bib_record()`, and `format_evidence_blob()`. Refactor `CitationService._verify_single_paper()` to use them with zero behavior change. Add unit tests.
-- [ ] **Batch A2 (`paper_qa.py` + `qa_presets.json`):** Add `QuestionSpec`, `QuestionAnswer`, `compute_questions_hash()`, `answer_paper_questions()`, quote/page cleaners, `qa_presets.json` storage in `config.py`, and `/api/config/qa-presets` routes in `routers/config.py`. Add unit tests.
+- [x] **Batch A1 (`paper_evidence.py` + `CitationService` refactor):** Extract `PaperEvidence`, `load_library_evidence()`, `from_bib_record()`, and `format_evidence_blob()`. Refactor `CitationService._verify_single_paper()` to use them with zero behavior change. Add unit tests.
+- [x] **Batch A2 (`paper_qa.py` + `qa_presets.json`):** Add `QuestionSpec`, `QuestionAnswer`, `compute_questions_hash()`, `answer_paper_questions()`, quote/page cleaners, `qa_presets.json` storage in `config.py`, and `/api/config/qa-presets` routes in `routers/config.py`. Add unit tests.
 
 ### Phase B — Library Endpoints
-- [ ] **Batch B1 (Claim Checker API):** Add `ClaimCheck*` schemas, `CitationService.check_claim()` (`read`-only + full-PDF required + `-3..+3` rating labels), and `POST /api/citations/check` in `routers/citations.py`. Add unit & router tests.
-- [ ] **Batch B2 (Paper Q&A API):** Add `PaperAsk*` schemas, `CitationService.ask_paper()` (abstract fallback, ephemeral), and `POST /api/papers/{citekey}/ask` in `routers/papers.py`. Add unit & router tests.
+- [x] **Batch B1 (Claim Checker API):** Add `ClaimCheck*` schemas, `CitationService.check_claim()` (`read`-only + full-PDF required + `-3..+3` rating labels), and `POST /api/citations/check` in `routers/citations.py`. Add unit & router tests.
+- [x] **Batch B2 (Paper Q&A API):** Add `PaperAsk*` schemas, `CitationService.ask_paper()` (abstract fallback, ephemeral), and `POST /api/papers/{citekey}/ask` in `routers/papers.py`. Add unit & router tests.
 
 ### Phase C — Scoping Review Backend
-- [ ] **Batch C1 (`bibliography_parser.py`):** Move/re-export `.ris` parser from `ris_screening_service.py`, add `.bib` parser, DOI/title deduplication, missing-abstract quarantine, and `serialize_to_ris()`. Add unit tests covering `.ris`, `.bib`, dedupe, and malformed entries.
-- [ ] **Batch C2 (`scoping_service.py` + `routers/scoping.py`):** Implement `.scoping_reviews.db` WAL schema, startup recovery, session upload/CRUD, Stage A background coarse screening (reusing `RisScreeningService` batching), Stage B 3–5 look-ahead worker (`ThreadPoolExecutor(max_workers=3)` + `questions_hash` invalidation), and CSV/RIS export endpoints. Add comprehensive offline unit & API tests.
+- [x] **Batch C1 (`bibliography_parser.py`):** Move/re-export `.ris` parser from `ris_screening_service.py`, add `.bib` parser, DOI/title deduplication, missing-abstract quarantine, and `serialize_to_ris()`. Add unit tests covering `.ris`, `.bib`, dedupe, and malformed entries.
+- [x] **Batch C2 (`scoping_service.py` + `routers/scoping.py`):** Implement `.scoping_reviews.db` WAL schema, startup recovery, session upload/CRUD, Stage A background coarse screening (reusing `RisScreeningService` batching), Stage B 3–5 look-ahead worker (`ThreadPoolExecutor(max_workers=3)` + `questions_hash` invalidation), and CSV/RIS export endpoints. Add comprehensive offline unit & API tests.
 
 ### Phase D — Frontends & CLI Retirement
-- [ ] **Batch D1 (Shared UI + Claim Checker):** Build reusable `<app-paper-selector>`, `<app-evidence-quote>`, and `<app-question-editor>` components, then build lazy-loaded `/claim-checker`.
-- [ ] **Batch D2 (Paper Q&A Panel):** Add collapsible **Ask this Paper** section inside `PaperDetail` with preset picker, `Abstract only` / `PDF truncated` banners, and Copy as Markdown.
+- [x] **Batch D1 (Shared UI + Claim Checker):** Build reusable `<app-paper-selector>`, `<app-evidence-quote>`, and `<app-question-editor>` components, then build lazy-loaded `/claim-checker`.
+- [x] **Batch D2 (Paper Q&A Panel):** Add collapsible **Ask this Paper** section inside `PaperDetail` with preset picker, `Abstract only` / `PDF truncated` banners, and Copy as Markdown.
 - [ ] **Batch D3 (Scoping Review Tab & Cleanup):** Build lazy-loaded `/scoping-review` tab (upload + dedupe summary, optional Stage A trigger/progress, Stage B look-ahead review queue with editable answers/decisions/notes, CSV & `include.ris`/`exclude.ris` downloads), live-test with real `.ris`/`.bib` exports, update docs, and retire `scripts/screen_ris.py`.

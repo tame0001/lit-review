@@ -49,6 +49,7 @@
         }
       </mat-card-content>
     </mat-card>
+    <app-paper-qa-panel [citekey]="citekey()" />
   } @else if (detail()) {
     <!-- Paper Header Card -->
     <mat-card appearance="outlined" class="header-card">
@@ -183,6 +184,9 @@
         </div>
       </mat-card-content>
     </mat-card>
+
+    <!-- Ephemeral Paper Q&A Panel -->
+    <app-paper-qa-panel [citekey]="citekey()" />
 
     <!-- Zotero Tags Card -->
     <mat-card appearance="outlined">
