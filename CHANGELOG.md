@@ -6,7 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased]
+## [0.6.0]
+
+### Added
+
+- **Shared Paper Analysis Core:** Added `paper_evidence.py` (`PaperEvidence`, `load_library_evidence()`, `from_bib_record()`, `format_evidence_blob()`), `paper_qa.py` (`QuestionSpec`, `QuestionAnswer`, single-call `answer_paper_questions()`, `compute_questions_hash()`, quote/page cleaners), `bibliography_parser.py` (`.ris` + zero-dependency `.bib` parser, cross-linked DOI/title deduplication, missing-abstract quarantine, RIS serializer), and shared `qa_presets.json` storage + `/api/config/qa-presets` CRUD routes.
+- **Claim Checker (`/claim-checker`, `POST /api/citations/check`):** Added read-only, full-PDF-required claim verification (`1–10` papers, `-3` to `+3` signed rating sorted descending, multi-section verbatim quotes) plus reusable `<app-paper-selector>`, `<app-evidence-quote>`, and `<app-question-editor>` frontend components.
+- **Paper Q&A (`PaperDetail` panel, `POST /api/papers/{citekey}/ask`):** Added collapsible **Ask this Paper** panel inside `PaperDetail` supporting structured questions with controlled options, shared presets, full-text + highlights with abstract fallback, ephemeral results, and **Copy as Markdown**.
+- **Scoping Review (`/scoping-review`, `/api/scoping/*`):** Added persistent SQLite WAL session store (`.scoping_reviews.db`), `.ris`/`.bib` import (`content` / `content_base64`) with auto-deduplication and missing-abstract quarantine, optional Stage A bulk coarse screening (`related`/`uncertain`/`unrelated`), Stage B 3–5 paper look-ahead Q&A queue with inline answer overrides and `Include`/`Exclude`/`Maybe` decisions, restart recovery, and wide CSV plus filtered `.ris` (`include`, `exclude`, `maybe`, `no_abstract`) exports.
 
 ### Changed
 
@@ -19,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Scite DOI Encoding & Fallback Shape:** Percent-encode special characters in DOIs (preserving `/`) for `SciteService` tallies and contrasting snippets requests, and include `"total": 0` in the empty-DOI `get_tallies()` fallback.
 - **Research Focus Config Warning:** Log a warning when reading or parsing `research_focus.json` fails instead of silently ignoring the error.
 - **Frontend Global Styles:** Consolidate duplicate `body` / `html, body` rules in `frontend/src/styles.scss` so background, color, and typography are declared once.
+
+### Removed
+
+- **RIS Screening CLI:** Removed `scripts/screen_ris.py`, `make screen-ris`, and the standalone file-based `RisScreeningService` runner (superseded by the `/scoping-review` web tab while retaining shared Stage A batch-screening helpers).
 
 ---
 

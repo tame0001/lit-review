@@ -1,0 +1,498 @@
+<div class="scoping-page">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Scoping Review</h1>
+      <p class="page-subtitle">
+        Import a <code>.ris</code> or <code>.bib</code> export (auto-deduplicated, missing abstracts
+        quarantined), optionally bulk-screen, and review papers with a 3–5 item look-ahead Q&amp;A
+        queue.
+      </p>
+    </div>
+
+    <div class="header-actions">
+      @if (sessions().length > 0) {
+        <mat-form-field appearance="outline" class="session-select">
+          <mat-label>Active session</mat-label>
+          <mat-select [value]="activeSessionId()" (selectionChange)="selectSession($event.value)">
+            @for (sess of sessions(); track sess.id) {
+              <mat-option [value]="sess.id">
+                {{ sess.name }} ({{ sess.counts.eligible }})
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+      }
+
+      <button
+        type="button"
+        matButton="outlined"
+        (click)="showNewSessionPanel.set(!showNewSessionPanel())"
+      >
+        <mat-icon aria-hidden="true">upload_file</mat-icon>
+        New Session
+      </button>
+    </div>
+  </header>
+
+  @if (error(); as err) {
+    <div class="alert-box error-box" role="alert">{{ err }}</div>
+  }
+  @if (statusMessage(); as msg) {
+    <div class="alert-box info-box" role="status">{{ msg }}</div>
+  }
+
+  <!-- New Session Import Panel -->
+  <mat-expansion-panel
+    class="panel-card"
+    [expanded]="showNewSessionPanel()"
+    (opened)="showNewSessionPanel.set(true)"
+    (closed)="showNewSessionPanel.set(false)"
+  >
+    <mat-expansion-panel-header>
+      <mat-panel-title class="panel-title">Import .ris / .bib File</mat-panel-title>
+      <mat-panel-description>Create a new scoping review session</mat-panel-description>
+    </mat-expansion-panel-header>
+
+    <div class="form-stack">
+      <div class="file-row">
+        <label class="file-label" for="scoping-file-input">Bibliography file (.ris or .bib)</label>
+        <input
+          id="scoping-file-input"
+          type="file"
+          accept=".ris,.bib,.txt"
+          (change)="onFileSelected($event)"
+        />
+        @if (selectedFileName()) {
+          <span class="meta-line">Selected: {{ selectedFileName() }}</span>
+        }
+      </div>
+
+      <div class="inline-fields">
+        <mat-form-field appearance="outline" class="grow-field">
+          <mat-label>Session name</mat-label>
+          <input
+            matInput
+            type="text"
+            placeholder="e.g., UAV Nitrogen Scoping Review"
+            [formControl]="newNameControl"
+          />
+        </mat-form-field>
+
+        <mat-form-field appearance="outline" class="lookahead-field">
+          <mat-label>Look-ahead</mat-label>
+          <input matInput type="number" min="1" max="10" [formControl]="newLookaheadControl" />
+        </mat-form-field>
+      </div>
+
+      <mat-form-field appearance="outline" class="full-field">
+        <mat-label>Optional Stage A coarse-screening theme</mat-label>
+        <textarea
+          matInput
+          rows="2"
+          placeholder="e.g., Deep learning models for early crop nitrogen stress using UAV imagery"
+          [formControl]="newQueryControl"
+        ></textarea>
+      </mat-form-field>
+
+      <div>
+        <h2 class="section-heading">Stage B Extraction Questions (optional)</h2>
+        <app-question-editor
+          [(questions)]="newQuestions"
+          [presets]="presets()"
+          [disabled]="creatingSession()"
+          (savePreset)="onSavePreset($event)"
+          (deletePreset)="onDeletePreset($event)"
+        />
+      </div>
+
+      <div class="actions-row">
+        <button
+          type="button"
+          matButton="filled"
+          [disabled]="!canCreateSession()"
+          (click)="createSession()"
+        >
+          <mat-icon aria-hidden="true">add_circle</mat-icon>
+          {{ creatingSession() ? 'Importing…' : 'Create Session' }}
+        </button>
+      </div>
+    </div>
+  </mat-expansion-panel>
+
+  <!-- Active Session Workspace -->
+  @if (activeSession(); as sess) {
+    <mat-card appearance="outlined">
+      <mat-card-content>
+        <div class="session-summary-top">
+          <div>
+            <h2 class="session-title">{{ sess.name }}</h2>
+            <p class="meta-line">
+              {{ sess.source_filename }} ({{ sess.source_format.toUpperCase() }}) ·
+              {{ sess.import_stats.total_parsed }} parsed ·
+              {{ sess.import_stats.duplicates_removed }} duplicates removed ·
+              {{ sess.import_stats.eligible_count }} eligible ·
+              {{ sess.import_stats.no_abstract_count }} quarantined (no abstract)
+            </p>
+          </div>
+
+          <button type="button" matButton="text" (click)="deleteActiveSession()">
+            <mat-icon aria-hidden="true">delete</mat-icon>
+            Delete Session
+          </button>
+        </div>
+
+        <div class="counts-row">
+          <span class="pill neutral-pill">Pending: {{ sess.counts.pending }}</span>
+          <span class="pill success-pill">Include: {{ sess.counts.include }}</span>
+          <span class="pill danger-pill">Exclude: {{ sess.counts.exclude }}</span>
+          <span class="pill warn-pill">Maybe: {{ sess.counts.maybe }}</span>
+          <span class="pill accent-pill">QA Done: {{ sess.counts.qa_done }}</span>
+          @if (sess.counts.qa_running > 0) {
+            <span class="pill accent-pill">QA Running: {{ sess.counts.qa_running }}</span>
+          }
+          @if (sess.counts.related + sess.counts.uncertain + sess.counts.unrelated > 0) {
+            <span class="pill success-pill">Related: {{ sess.counts.related }}</span>
+            <span class="pill warn-pill">Uncertain: {{ sess.counts.uncertain }}</span>
+            <span class="pill neutral-pill">Unrelated: {{ sess.counts.unrelated }}</span>
+          }
+        </div>
+
+        <div class="export-bar">
+          <a matButton="outlined" [href]="csvExportUrl()" download>
+            <mat-icon aria-hidden="true">download</mat-icon>
+            Export CSV
+          </a>
+          <a matButton="outlined" [href]="risExportUrl('include')" download>
+            Included .ris ({{ sess.counts.include }})
+          </a>
+          <a matButton="outlined" [href]="risExportUrl('exclude')" download>
+            Excluded .ris ({{ sess.counts.exclude }})
+          </a>
+          @if (sess.counts.no_abstract > 0) {
+            <a matButton="text" [href]="risExportUrl('no_abstract')" download>
+              No-Abstract .ris ({{ sess.counts.no_abstract }})
+            </a>
+          }
+        </div>
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Optional Stage A Coarse Screening -->
+    <mat-expansion-panel class="panel-card">
+      <mat-expansion-panel-header>
+        <mat-panel-title class="panel-title">Stage A — Optional Coarse Screening</mat-panel-title>
+        <mat-panel-description>
+          Status: {{ sess.screening_status }} ({{ sess.screening_done }} /
+          {{ sess.screening_total }})
+        </mat-panel-description>
+      </mat-expansion-panel-header>
+
+      <div class="form-stack">
+        <mat-form-field appearance="outline" class="full-field">
+          <mat-label>Screening theme / inclusion query</mat-label>
+          <textarea matInput rows="2" [formControl]="screenQueryControl"></textarea>
+        </mat-form-field>
+
+        @if (sess.screening_status === 'running') {
+          <mat-progress-bar
+            mode="determinate"
+            [value]="screeningPercent()"
+            aria-label="Coarse screening progress"
+          />
+        }
+
+        @if (sess.screening_error) {
+          <div class="alert-box error-box" role="alert">{{ sess.screening_error }}</div>
+        }
+
+        <div class="actions-row">
+          <button
+            type="button"
+            matButton="filled"
+            [disabled]="
+              !screenQuery().trim() || startingScreen() || sess.screening_status === 'running'
+            "
+            (click)="runCoarseScreen()"
+          >
+            <mat-icon aria-hidden="true">filter_alt</mat-icon>
+            {{ sess.screening_status === 'running' ? 'Screening…' : 'Run Bulk Screen' }}
+          </button>
+        </div>
+      </div>
+    </mat-expansion-panel>
+
+    <!-- Edit Questions & Look-Ahead -->
+    <mat-expansion-panel class="panel-card">
+      <mat-expansion-panel-header>
+        <mat-panel-title class="panel-title">Questions &amp; Look-Ahead Settings</mat-panel-title>
+        <mat-panel-description>
+          {{ sess.questions.length }} question(s) · look-ahead {{ sess.lookahead }}
+        </mat-panel-description>
+      </mat-expansion-panel-header>
+
+      <div class="form-stack">
+        <mat-form-field appearance="outline" class="lookahead-field">
+          <mat-label>Look-ahead count</mat-label>
+          <input matInput type="number" min="1" max="10" [formControl]="editLookaheadControl" />
+        </mat-form-field>
+
+        <app-question-editor
+          [(questions)]="editQuestions"
+          [presets]="presets()"
+          [disabled]="savingSettings()"
+          (savePreset)="onSavePreset($event)"
+          (deletePreset)="onDeletePreset($event)"
+        />
+
+        <div class="actions-row">
+          <button
+            type="button"
+            matButton="filled"
+            [disabled]="savingSettings()"
+            (click)="saveSessionSettings()"
+          >
+            {{ savingSettings() ? 'Saving…' : 'Save Changes' }}
+          </button>
+        </div>
+      </div>
+    </mat-expansion-panel>
+
+    <!-- Stage B Filter Bar -->
+    <mat-card appearance="outlined">
+      <mat-card-content>
+        <div class="filter-bar">
+          <mat-form-field appearance="outline" class="filter-field">
+            <mat-label>Stage A group</mat-label>
+            <mat-select
+              [value]="groupFilter()"
+              (selectionChange)="onGroupFilterChange($event.value)"
+            >
+              <mat-option value="all">All groups</mat-option>
+              <mat-option value="relevant_and_uncertain">Related + Uncertain</mat-option>
+              <mat-option value="related">Related only</mat-option>
+              <mat-option value="uncertain">Uncertain only</mat-option>
+              <mat-option value="unrelated">Unrelated only</mat-option>
+            </mat-select>
+          </mat-form-field>
+
+          <mat-form-field appearance="outline" class="filter-field">
+            <mat-label>Decision filter</mat-label>
+            <mat-select
+              [value]="decisionFilter()"
+              (selectionChange)="onDecisionFilterChange($event.value)"
+            >
+              <mat-option value="pending">Pending review</mat-option>
+              <mat-option value="include">Included</mat-option>
+              <mat-option value="maybe">Maybe</mat-option>
+              <mat-option value="exclude">Excluded</mat-option>
+              <mat-option value="all">All decisions</mat-option>
+            </mat-select>
+          </mat-form-field>
+
+          <mat-slide-toggle
+            [checked]="showNoAbstract()"
+            (change)="onNoAbstractToggle($event.checked)"
+          >
+            Quarantined: No Abstract ({{ sess.counts.no_abstract }})
+          </mat-slide-toggle>
+        </div>
+
+        @if (queueItems().length > 0) {
+          <ul class="queue-strip" aria-label="Upcoming review queue">
+            @for (item of queueItems(); track item.id) {
+              <li>
+                <button
+                  type="button"
+                  class="queue-chip"
+                  [class.is-active]="activeItem()?.id === item.id"
+                  (click)="selectQueueItem(item)"
+                >
+                  <span class="chip-idx">#{{ item.record_index }}</span>
+                  <span class="chip-qa" [class]="'chip-qa qa-' + item.qa_status">
+                    {{ item.qa_status }}
+                  </span>
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Active Paper Review Card -->
+    @if (activeItem(); as item) {
+      <mat-card appearance="outlined">
+        <mat-card-content>
+          <div class="item-top">
+            <div class="item-heading">
+              <div class="counts-row">
+                <span class="record-tag">#{{ item.record_index }}</span>
+                <span class="pill" [class]="'pill dec-' + item.user_decision">
+                  {{ item.user_decision }}
+                </span>
+                @if (item.screening_group) {
+                  <span class="pill accent-pill">{{ item.screening_group }}</span>
+                }
+                <span class="pill" [class]="'pill qa-' + item.qa_status">
+                  QA: {{ item.qa_status }}
+                </span>
+                @if (item.qa_stale) {
+                  <span class="pill warn-pill">Stale Q&amp;A</span>
+                }
+              </div>
+
+              <h3 class="item-title">{{ item.title }}</h3>
+              <p class="meta-line">
+                {{ item.authors.join(', ') || 'Unknown authors' }}
+                @if (item.year) {
+                  <span> · {{ item.year }}</span>
+                }
+                @if (item.doi) {
+                  <span>
+                    ·
+                    <a
+                      class="doi-link"
+                      [href]="'https://doi.org/' + item.doi"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      DOI: {{ item.doi }}
+                    </a>
+                  </span>
+                }
+              </p>
+            </div>
+
+            @if (!item.is_no_abstract && sess.questions.length > 0) {
+              <button
+                type="button"
+                matButton="outlined"
+                [disabled]="rerunning() || item.qa_status === 'running'"
+                (click)="rerunActiveItem()"
+              >
+                <mat-icon aria-hidden="true">refresh</mat-icon>
+                Re-run Q&amp;A
+              </button>
+            }
+          </div>
+
+          <div class="abstract-box">
+            <h4 class="sub-heading">Abstract</h4>
+            @if (item.abstract) {
+              <p class="abstract-text">{{ item.abstract }}</p>
+            } @else {
+              <p class="meta-line">No abstract available (quarantined record).</p>
+            }
+          </div>
+
+          @if (!item.is_no_abstract && sess.questions.length > 0) {
+            <div class="qa-section">
+              <h4 class="sub-heading">Extracted Q&amp;A Answers</h4>
+              @if (item.qa_status === 'running' || item.qa_status === 'pending') {
+                <mat-progress-bar
+                  mode="indeterminate"
+                  aria-label="Extracting Q&A answers for this paper"
+                />
+                <p class="meta-line">Analyzing this abstract in the background…</p>
+              } @else if (item.qa_status === 'failed') {
+                <div class="alert-box error-box" role="alert">
+                  Q&amp;A failed: {{ item.qa_error || 'Unknown error' }}
+                </div>
+              } @else if (item.qa_answers.length > 0) {
+                <div class="qa-answers-grid">
+                  @for (ans of item.qa_answers; track ans.question_id) {
+                    <article class="qa-answer-card">
+                      <div class="item-top">
+                        <span class="qa-question">{{ ans.question }}</span>
+                        <span class="pill" [class]="'pill status-' + ans.status">
+                          {{ qaStatusLabel(ans.status) }}
+                        </span>
+                      </div>
+
+                      @if (ans.selected_options.length > 0) {
+                        <div class="counts-row">
+                          @for (opt of ans.selected_options; track opt) {
+                            <span class="pill accent-pill">{{ opt }}</span>
+                          }
+                        </div>
+                      }
+
+                      <mat-form-field appearance="outline" class="full-field">
+                        <mat-label>Answer (editable override)</mat-label>
+                        <input
+                          matInput
+                          type="text"
+                          [value]="answerDrafts()[ans.question_id] ?? ans.answer"
+                          (input)="onAnswerDraftInput(ans.question_id, $event)"
+                        />
+                      </mat-form-field>
+
+                      @if (ans.quote) {
+                        <app-evidence-quote [quote]="ans.quote" [source]="ans.source" />
+                      }
+                    </article>
+                  }
+                </div>
+              }
+            </div>
+          }
+
+          <div class="note-section">
+            <mat-form-field appearance="outline" class="full-field">
+              <mat-label>Reviewer note (optional)</mat-label>
+              <textarea matInput rows="2" [formControl]="noteControl"></textarea>
+            </mat-form-field>
+          </div>
+
+          <div class="decision-bar">
+            <button
+              type="button"
+              matButton="filled"
+              class="btn-include"
+              [disabled]="deciding()"
+              (click)="decideActiveItem('include')"
+            >
+              <mat-icon aria-hidden="true">check_circle</mat-icon>
+              Include
+            </button>
+            <button
+              type="button"
+              matButton="outlined"
+              [disabled]="deciding()"
+              (click)="decideActiveItem('maybe')"
+            >
+              <mat-icon aria-hidden="true">help</mat-icon>
+              Maybe
+            </button>
+            <button
+              type="button"
+              matButton="outlined"
+              class="btn-exclude"
+              [disabled]="deciding()"
+              (click)="decideActiveItem('exclude')"
+            >
+              <mat-icon aria-hidden="true">cancel</mat-icon>
+              Exclude
+            </button>
+            @if (item.user_decision !== 'pending') {
+              <button
+                type="button"
+                matButton="text"
+                [disabled]="deciding()"
+                (click)="decideActiveItem('pending')"
+              >
+                Reset to Pending
+              </button>
+            }
+          </div>
+        </mat-card-content>
+      </mat-card>
+    } @else {
+      <mat-card appearance="outlined">
+        <mat-card-content>
+          <p class="meta-line">No papers match the current filter.</p>
+        </mat-card-content>
+      </mat-card>
+    }
+  }
+</div>

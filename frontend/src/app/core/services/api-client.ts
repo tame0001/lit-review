@@ -15,6 +15,14 @@ import {
   QaPresetListResponse,
   QuestionSpec,
   ResearchFocusListResponse,
+  ScopingDecideResponse,
+  ScopingDecision,
+  ScopingExportDecision,
+  ScopingGroupFilter,
+  ScopingItem,
+  ScopingQueueResponse,
+  ScopingScreenStartResponse,
+  ScopingSessionSummary,
   StatusUpdateResponse,
   SyncAllResponse,
   SyncPaperResult,
@@ -164,5 +172,101 @@ export class ApiClient {
       `${this.baseUrl}/papers/${encodeURIComponent(citekey)}/ask`,
       { questions },
     );
+  }
+
+  listScopingSessions(): Observable<ScopingSessionSummary[]> {
+    return this.http.get<ScopingSessionSummary[]>(`${this.baseUrl}/scoping/sessions`);
+  }
+
+  createScopingSession(payload: {
+    name: string;
+    filename: string;
+    content?: string;
+    content_base64?: string;
+    screening_query?: string;
+    questions?: QuestionSpec[];
+    lookahead?: number;
+  }): Observable<ScopingSessionSummary> {
+    return this.http.post<ScopingSessionSummary>(`${this.baseUrl}/scoping/sessions`, payload);
+  }
+
+  updateScopingSession(
+    sessionId: string,
+    patch: {
+      name?: string;
+      screening_query?: string;
+      questions?: QuestionSpec[];
+      lookahead?: number;
+    },
+  ): Observable<ScopingSessionSummary> {
+    return this.http.patch<ScopingSessionSummary>(
+      `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}`,
+      patch,
+    );
+  }
+
+  deleteScopingSession(sessionId: string): Observable<void> {
+    return this.http.delete<void>(
+      `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}`,
+    );
+  }
+
+  startScopingScreen(sessionId: string, query?: string): Observable<ScopingScreenStartResponse> {
+    return this.http.post<ScopingScreenStartResponse>(
+      `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}/screen`,
+      { query },
+    );
+  }
+
+  getScopingQueue(
+    sessionId: string,
+    opts?: {
+      group?: ScopingGroupFilter;
+      decision?: ScopingDecision | 'all';
+      include_no_abstract?: boolean;
+      limit?: number;
+    },
+  ): Observable<ScopingQueueResponse> {
+    let params = new HttpParams().set('limit', String(opts?.limit ?? 10));
+    if (opts?.group) params = params.set('group', opts.group);
+    if (opts?.decision) params = params.set('decision', opts.decision);
+    if (opts?.include_no_abstract !== undefined) {
+      params = params.set('include_no_abstract', String(opts.include_no_abstract));
+    }
+    return this.http.get<ScopingQueueResponse>(
+      `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}/queue`,
+      { params },
+    );
+  }
+
+  decideScopingItem(
+    sessionId: string,
+    itemId: number,
+    payload: {
+      decision: ScopingDecision;
+      user_answers?: Record<string, string>;
+      user_note?: string;
+      group?: ScopingGroupFilter;
+    },
+  ): Observable<ScopingDecideResponse> {
+    return this.http.post<ScopingDecideResponse>(
+      `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}/items/${itemId}/decide`,
+      payload,
+    );
+  }
+
+  rerunScopingItem(sessionId: string, itemId: number): Observable<ScopingItem> {
+    return this.http.post<ScopingItem>(
+      `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}/items/${itemId}/rerun`,
+      {},
+    );
+  }
+
+  scopingCsvExportUrl(sessionId: string): string {
+    return `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}/export/csv`;
+  }
+
+  scopingRisExportUrl(sessionId: string, decision: ScopingExportDecision): string {
+    return `${this.baseUrl}/scoping/sessions/${encodeURIComponent(sessionId)}/export/ris?decision=${encodeURIComponent(decision)}`;
   }
 }

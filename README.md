@@ -10,9 +10,12 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 - **Web Cockpit:** Filterable Reading Queue (by collection, tag, and read status), Paper Detail view with on-demand sync/analysis, and Research Focus management.
 - **Chrome Extension:** Flags academic pages as you browse (`Read`, `Unread`, `New`, or `Backend Offline`), with popup lookup and right-click checking on any page or PDF.
 - **Citation Finder:** Two-stage manuscript helper (`/citations`) to screen indexed papers for a draft claim, review/select candidates, and verify verbatim quotes with page numbers.
+- **Claim Checker:** Verify a draft claim against 1–10 selected `Read` papers with full-text PDFs (`/claim-checker`) on a `-3` to `+3` support/contradiction scale (sorted descending) with multi-section verbatim quotes.
+- **Paper Q&A:** Collapsible **Ask this Paper** panel inside `PaperDetail` for structured fact-checking questions (controlled options, shared `qa_presets.json`, full text + highlights with abstract fallback, ephemeral results, **Copy as Markdown**).
+- **Scoping Review:** Dedicated `/scoping-review` tab for `.ris`/`.bib` exports with auto-deduplication, missing-abstract quarantine, optional Stage A bulk coarse screening, Stage B 3–5 paper look-ahead Q&A queue with editable overrides, and wide CSV / filtered `.ris` exports (backed by `.scoping_reviews.db`).
 
 ### Planned
-- **Claim Checker, Paper Q&A & Scoping Review ([CLAIM_CHECKER_SPEC.md](CLAIM_CHECKER_SPEC.md)):** Unified backend-first architecture sharing `paper_evidence.py`, `paper_qa.py`, `bibliography_parser.py`, and `qa_presets.json` across Claim Checker (`/claim-checker`, `-3` to `+3` read/full-PDF verification), single-paper Q&A (inside `PaperDetail` with abstract fallback + Copy Markdown), and Scoping Review (`/scoping-review`, `.ris`/`.bib` import with dedupe/no-abstract quarantine, optional Stage A coarse screen, Stage B 3–5 look-ahead Q&A queue, CSV & filtered `.ris` exports; will replace `scripts/screen_ris.py`).
+- **Local MCP Server ([MCP_SPEC.md](MCP_SPEC.md)):** Read-only `FastMCP` server mounted at `/mcp` inside FastAPI (`127.0.0.1:28101/mcp` + `--stdio`) powered by SQLite FTS5 for paper search and note reading.
 - **Citation Finder Live Progress:** Stream real-time batch and paper completion updates to the frontend during screening and verification.
 - **Concept Hubs & Research Gaps:** Browse `02-Concepts/` topic backlinks and `03-Research-Gaps/` contrasting-evidence summaries directly in the web UI.
 
@@ -50,9 +53,9 @@ flowchart LR
 - `frontend/` — Angular v22.2 + Angular Material web application (`src/app/core/`, `src/app/features/`).
 - `extension/` — Local Manifest V3 Chrome extension for checking papers in `.lit_review_index.db` as you browse.
 - `obsidian/` — Symlink to your private Dropbox Obsidian vault (`01-Literature/`, `02-Concepts/`, `03-Research-Gaps/`).
-- `research_focus.json` — Active research topics used for LLM relevance scoring.
-- `Makefile` — Shortcuts for running servers, syncing, analyzing, and refreshing citations.
-- `.lit_review_index.db` / `.sync_state.json` — Local SQLite read cache and Zotero incremental sync state (gitignored).
+- `research_focus.json` / `qa_presets.json` — Active research topics for LLM scoring and shared Q&A question presets (Paper Q&A + Scoping Review).
+- `Makefile` — Shortcuts for running servers, syncing, analyzing, refreshing citations, checking, and testing.
+- `.lit_review_index.db` / `.scoping_reviews.db` / `.sync_state.json` — Local SQLite read cache, Scoping Review session DB, and Zotero incremental sync state (gitignored).
 
 ### Other Project Documents
 
@@ -60,7 +63,7 @@ flowchart LR
 - **[frontend/README.md](frontend/README.md)** — Frontend stack, build, and test commands.
 - **[AGENTS.md](AGENTS.md)** — Root instructions and invariants for coding agents.
 - **[frontend/AGENTS.md](frontend/AGENTS.md)** — Angular-specific coding rules for agents.
-- **[CLAIM_CHECKER_SPEC.md](CLAIM_CHECKER_SPEC.md)** — Unified spec & backend-first roadmap for Claim Checker, Paper Q&A, and Scoping Review.
+- **[MCP_SPEC.md](MCP_SPEC.md)** — Planned local read-only MCP server spec & development tracker.
 - **[CHANGELOG.md](CHANGELOG.md)** — Release history across backend, frontend, and Chrome extension.
 - **[extension/README.md](extension/README.md)** — Local Chrome extension features, architecture, and unpacked install guide.
 - **[deploy/README.md](deploy/README.md)** — Background local release setup (`systemd --user` + Caddy `*.localhost`).
@@ -78,7 +81,9 @@ make frontend    # Start Angular frontend only (npm start)
 make sync        # Run Zotero -> Scite -> Obsidian + SQLite incremental delta sync
 make analyze     # Run LLM scoring & extraction on unanalyzed papers only
 make citations   # Refresh Scite citation counts and recalculate priority scores
-make bump V=0.2.0 # Bump unified version across backend, frontend, and extension
+make check       # Run backend, frontend, and extension lint/format/type/syntax checks
+make test        # Run backend, frontend, and extension unit tests
+make bump V=0.6.0 # Bump unified version across backend, frontend, and extension
 make deploy      # Deploy latest GitHub release tag to local background service
 ```
 
@@ -89,7 +94,10 @@ make deploy      # Deploy latest GitHub release tag to local background service
 - `GET /api/papers` — Ranked paper list (served from `.lit_review_index.db`)
 - `GET /api/papers/{citekey}` — Parsed Obsidian note + metadata
 - `POST /api/sync` — Incremental Zotero → Scite → Obsidian delta sync
-- `GET` / `POST` / `DELETE /api/config/research-focuses` — Manage active research topics
+- `POST /api/citations/check` — Claim Checker (`-3..+3` read/full-PDF verification across 1–10 papers)
+- `POST /api/papers/{citekey}/ask` — Paper Q&A (structured factual extraction with abstract fallback)
+- `/api/scoping/*` — Scoping Review sessions, Stage A bulk screen, Stage B look-ahead queue, CSV & `.ris` exports
+- `GET` / `POST` / `PATCH` / `DELETE /api/config/research-focuses` & `/api/config/qa-presets` — Manage active research topics and shared Q&A presets
 - `GET /api/papers/ping` & `POST /api/papers/lookup` — Lightweight backend reachability & exact paper lookup for the Chrome extension
 
 See **[backend/README.md](backend/README.md)** for the full endpoint list.

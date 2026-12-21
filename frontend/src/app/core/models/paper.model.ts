@@ -213,3 +213,93 @@ export interface PaperAskResponse {
   warnings: string[];
   answers: QuestionAnswer[];
 }
+
+export type ScopingGroupFilter =
+  'all' | 'related' | 'uncertain' | 'unrelated' | 'relevant_and_uncertain';
+
+export type ScopingDecision = 'pending' | 'include' | 'exclude' | 'maybe';
+export type ScopingExportDecision = 'include' | 'exclude' | 'maybe' | 'no_abstract';
+
+export interface ScopingImportStats {
+  total_parsed: number;
+  duplicates_removed: number;
+  eligible_count: number;
+  no_abstract_count: number;
+}
+
+export interface ScopingProgressCounts {
+  total_items: number;
+  eligible: number;
+  no_abstract: number;
+  pending: number;
+  include: number;
+  exclude: number;
+  maybe: number;
+  related: number;
+  uncertain: number;
+  unrelated: number;
+  unscreened: number;
+  qa_done: number;
+  qa_running: number;
+  qa_failed: number;
+}
+
+export interface ScopingSessionSummary {
+  id: string;
+  name: string;
+  source_filename: string;
+  source_format: 'ris' | 'bib';
+  created_at: string;
+  updated_at: string;
+  screening_query: string;
+  screening_status: 'idle' | 'running' | 'done' | 'failed';
+  screening_done: number;
+  screening_total: number;
+  screening_error: string | null;
+  questions: QuestionSpec[];
+  questions_hash: string;
+  lookahead: number;
+  import_stats: ScopingImportStats;
+  counts: ScopingProgressCounts;
+}
+
+export interface ScopingItem {
+  id: number;
+  session_id: string;
+  record_index: number;
+  doi: string | null;
+  title: string;
+  authors: string[];
+  year: number | null;
+  abstract: string;
+  source_format: 'ris' | 'bib';
+  is_no_abstract: boolean;
+  screening_group: 'related' | 'uncertain' | 'unrelated' | null;
+  qa_status: 'pending' | 'running' | 'done' | 'failed' | 'no_abstract';
+  qa_stale: boolean;
+  qa_answers: QuestionAnswer[];
+  qa_error: string | null;
+  user_decision: ScopingDecision;
+  user_answers: Record<string, string>;
+  user_note: string;
+  decided_at: string | null;
+}
+
+export interface ScopingScreenStartResponse {
+  session_id: string;
+  screening_status: 'running' | 'done';
+  screening_total: number;
+}
+
+export interface ScopingQueueResponse {
+  session: ScopingSessionSummary;
+  items: ScopingItem[];
+  prefetched_started: number;
+}
+
+export interface ScopingDecideResponse {
+  item: ScopingItem;
+  next_item: ScopingItem | null;
+  prefetched_started: number;
+  counts: ScopingProgressCounts;
+}

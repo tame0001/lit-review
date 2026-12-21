@@ -20,6 +20,12 @@ export const routes: Routes = [
     title: 'Claim Checker — Lit Review',
   },
   {
+    path: 'scoping-review',
+    loadComponent: () =>
+      import('./features/scoping-review/scoping-review').then((m) => m.ScopingReview),
+    title: 'Scoping Review — Lit Review',
+  },
+  {
     path: 'focuses',
     loadComponent: () =>
       import('./features/research-focuses/research-focuses').then((m) => m.ResearchFocuses),

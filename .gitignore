@@ -182,6 +182,7 @@ obsidian
 # Local sync state
 .sync_state.json
 
-# Local SQLite read index & sync state
+# Local SQLite read index, scoping review sessions & sync state
 .lit_review_index.db*
+.scoping_reviews.db*
 .sync_state.json
