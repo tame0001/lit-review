@@ -33,6 +33,7 @@ from typing import Any, Callable
 import httpx2
 from ..config import settings
 from ..exceptions import LLMBadResponseError, LLMUnavailableError
+from ..text_utils import sanitize_utf8
 from .scoring import calculate_priority_score as _calculate_priority_score
 
 
@@ -209,7 +210,7 @@ class LLMService:
         body = {
             "model": model or self.model,
             "temperature": temperature,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [{"role": "user", "content": sanitize_utf8(prompt)}],
         }
         content = ""
         for attempt in range(3):
@@ -296,6 +297,8 @@ class LLMService:
         title: str,
         abstract: str,
         research_focuses: list[dict[str, Any]],
+        *,
+        rate_limiter: SlidingWindowRateLimiter | None = None,
     ) -> dict[str, Any]:
         """
         Feature 2: Score a paper's relevance to active research focuses (0-50 pts).
@@ -324,7 +327,7 @@ Return ONLY a valid JSON object with these exact keys:
 - "matched_focus": string (title of the best-matching research focus, or "None")
 - "rationale": string (1 concise sentence explaining why this paper is or is not relevant)
 """
-        result = self._chat_json(prompt, temperature=0.1)
+        result = self._chat_json(prompt, temperature=0.1, rate_limiter=rate_limiter)
         rating = self._parse_rating(result.get("rating", 0))
         return {
             "relevance_score": float(rating * 10),
@@ -402,6 +405,8 @@ Paper Text:
         title: str,
         text: str,
         research_focuses: list[dict[str, Any]],
+        *,
+        rate_limiter: SlidingWindowRateLimiter | None = None,
     ) -> dict[str, Any]:
         """
         Combined single-request analysis (full-text preferred, abstract fallback):
@@ -435,7 +440,7 @@ Paper Title: {title}
 Paper Text:
 {prepared_text}
 """
-        result = self._chat_json(prompt, temperature=0.1)
+        result = self._chat_json(prompt, temperature=0.1, rate_limiter=rate_limiter)
         rating = self._parse_rating(result.get("rating", 0)) if research_focuses else 0
         return {
             "relevance_score": float(rating * 10),

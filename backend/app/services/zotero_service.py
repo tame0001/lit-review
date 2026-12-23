@@ -27,6 +27,7 @@ from pypdf import PdfReader
 from pyzotero import zotero
 from ..config import settings
 from ..exceptions import ZoteroUnavailableError
+from ..text_utils import sanitize_utf8
 
 logger = logging.getLogger(__name__)
 
@@ -574,7 +575,7 @@ class ZoteroService:
             reader = PdfReader(io.BytesIO(pdf_bytes))
             pages_text: list[str] = []
             for idx, page in enumerate(reader.pages, start=1):
-                txt = (page.extract_text() or "").strip()
+                txt = sanitize_utf8(page.extract_text() or "").strip()
                 if txt:
                     pages_text.append(f"[Page {idx}]\n{txt}")
             full_text = "\n\n".join(pages_text)

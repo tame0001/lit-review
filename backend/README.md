@@ -21,7 +21,8 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
 - `llm_service.py` — Purdue GenAI Studio (`qwen3.8:27b`) relevance scoring + structured extraction (`analyze_paper_content()`), priority scoring, and concurrency-capped parallel execution.
 - `obsidian_service.py` — Reads and non-destructively updates `@citekey.md` notes in `obsidian/01-Literature/`.
 - `index_service.py` — SQLite WAL read-cache (`.lit_review_index.db`) for fast UI queries.
-- `sync_service.py` — Orchestrates incremental delta sync, single-paper sync, parallel LLM analysis, and citation refreshes.
+- `sync_service.py` — Orchestrates incremental delta sync, single-paper sync, rate-limited parallel LLM analysis (with pre-filtering, error isolation, and cancellation), and citation refreshes.
+- `analysis_job_service.py` — Single-active-job background thread coordinator for batch LLM analysis (`start`, `get_status`, `cancel`).
 - `citation_service.py` — Citation Finder (`screen_citations`, `verify_citations`), Claim Checker (`check_claim`, read/full-PDF guardrails), and Paper Q&A (`ask_paper`, abstract fallback) powered by `gemma4:26b-a4b`.
 - `paper_evidence.py` — Shared `PaperEvidence` loader (`load_library_evidence`, `from_bib_record`, `parse_note_sections`, `format_evidence_blob`).
 - `paper_qa.py` — Pure `QuestionSpec`/`QuestionAnswer` prompt builder, JSON parser, `compute_questions_hash()`, and quote/page cleaners.
@@ -45,6 +46,9 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
 
 ### Sync & LLM (`backend/app/routers/sync.py`)
 - `POST /api/sync` — Run incremental Zotero → Scite → Obsidian + SQLite delta sync (`force_full=false`).
+- `POST /api/sync/analyze` — Start a non-blocking background batch LLM analysis job (`force=false`, `max_workers=5`; `202` / `409` if running / `503` if `GENAI_API_KEY` missing).
+- `GET /api/sync/analyze/status` — Poll current or most recent batch analysis job progress, active `@citekey`s, and per-paper errors.
+- `POST /api/sync/analyze/cancel` — Request graceful cancellation of the active batch analysis job.
 - `POST /api/sync/{item_key}` — Sync a single Zotero paper and recalculate citation-weighted `priority_score` (`force=false`).
 - `POST /api/sync/{item_key}/analyze` — Run LLM relevance scoring + insight extraction for a single paper (`force=false`).
 

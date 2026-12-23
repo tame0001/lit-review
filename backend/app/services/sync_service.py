@@ -15,16 +15,18 @@ Key Capabilities:
    - Preserves existing Scite tallies if already fetched unless `force=True`.
 """
 
+from collections.abc import Callable
 import json
 import logging
 from pathlib import Path
+import threading
 from typing import Any
 from ..atomic_io import atomic_write_text
 from ..config import DATA_DIR, settings
 from .zotero_service import ZoteroService
 from .scite_service import SciteService
 from .obsidian_service import ObsidianService
-from .llm_service import LLMService
+from .llm_service import LLMService, SlidingWindowRateLimiter
 from .index_service import IndexService
 from .scoring import (
     calculate_priority_score,
@@ -284,6 +286,9 @@ class SyncService:
         research_focuses: list[dict[str, Any]] | None = None,
         force: bool = False,
         annotations_by_pdf: dict[str, list[dict[str, Any]]] | None = None,
+        *,
+        paper: dict[str, Any] | None = None,
+        rate_limiter: SlidingWindowRateLimiter | None = None,
     ) -> dict[str, Any]:
         """
         Score relevance, extract structured insights (full-text preferred, abstract fallback),
@@ -296,9 +301,11 @@ class SyncService:
             else settings.get_research_focuses(active_only=True)["focuses"]
         )
 
-        paper = self.zot.get_paper_metadata(paper_key)
-        citekey = self.obs.resolve_citekey(paper)
-        paper = {**paper, "citekey": citekey}
+        resolved_paper = (
+            paper if paper is not None else self.zot.get_paper_metadata(paper_key)
+        )
+        citekey = self.obs.resolve_citekey(resolved_paper)
+        paper = {**resolved_paper, "citekey": citekey}
 
         if self.obs.is_llm_analyzed(citekey) and not force:
             existing = self.obs.get_literature_note(citekey) or {}
@@ -355,6 +362,7 @@ class SyncService:
                 title=paper.get("title", ""),
                 text=analysis_text,
                 research_focuses=active_focuses,
+                rate_limiter=rate_limiter,
             )
             relevance_score = analysis["relevance_score"]
             llm_insights = {
@@ -367,6 +375,7 @@ class SyncService:
                 title=paper.get("title", ""),
                 abstract="",
                 research_focuses=active_focuses,
+                rate_limiter=rate_limiter,
             )
             relevance_score = relevance["relevance_score"]
             llm_insights = None
@@ -414,32 +423,103 @@ class SyncService:
         llm: LLMService,
         research_focuses: list[dict[str, Any]] | None = None,
         force: bool = False,
-        max_workers: int = 10,
+        max_workers: int = 5,
+        *,
+        rate_limiter: SlidingWindowRateLimiter | None = None,
+        cancel_event: threading.Event | None = None,
+        on_plan: Callable[[int, int], None] | None = None,
+        on_paper_start: Callable[[dict[str, Any]], None] | None = None,
+        on_paper_done: (
+            Callable[[dict[str, Any], dict[str, Any] | None, Exception | None], None]
+            | None
+        ) = None,
     ) -> list[dict[str, Any]]:
         """
         Analyze all primary papers in Zotero in parallel (capped at `max_workers` <= 10
-        and rate-limited by `LLMService` to stay under Purdue GenAI's 20 req/min limit).
+        and rate-limited by `SlidingWindowRateLimiter` to stay under Purdue GenAI's 20 req/min limit).
         """
+        workers = max(1, min(10, int(max_workers)))
         active_focuses: list[dict[str, Any]] = (
             research_focuses
             if research_focuses is not None
             else settings.get_research_focuses(active_only=True)["focuses"]
         )
 
-        papers = self.zot.get_read_papers(limit=10000)
-        keys = [paper["key"] for paper in papers if paper.get("key")]
-        annotations_by_pdf = self.zot.get_local_annotations_by_pdf() if keys else None
-        return llm.run_parallel(
-            keys,
-            lambda key: self.analyze_paper(
-                paper_key=key,
-                llm=llm,
-                research_focuses=active_focuses,
-                force=force,
-                annotations_by_pdf=annotations_by_pdf,
-            ),
-            max_workers=max_workers,
+        papers = [p for p in self.zot.get_read_papers(limit=10000) if p.get("key")]
+        to_analyze: list[dict[str, Any]] = []
+        skipped_results: list[dict[str, Any]] = []
+
+        for paper_item in papers:
+            if not force and paper_item.get("citekey"):
+                citekey = self.obs.resolve_citekey(paper_item)
+                if self.obs.is_llm_analyzed(citekey):
+                    skipped_results.append(
+                        {
+                            "key": paper_item["key"],
+                            "citekey": citekey,
+                            "status": "skipped_already_analyzed",
+                        }
+                    )
+                    continue
+            to_analyze.append(paper_item)
+
+        if on_plan is not None:
+            on_plan(len(to_analyze), len(skipped_results))
+
+        if not to_analyze:
+            return skipped_results
+
+        annotations_by_pdf = self.zot.get_local_annotations_by_pdf()
+        limiter = (
+            rate_limiter
+            if rate_limiter is not None
+            else SlidingWindowRateLimiter(max_requests=18, window_seconds=60.0)
         )
+
+        def worker(paper_item: dict[str, Any]) -> dict[str, Any]:
+            paper_key = str(paper_item["key"])
+            citekey = str(paper_item.get("citekey") or paper_key)
+            if cancel_event is not None and cancel_event.is_set():
+                return {
+                    "key": paper_key,
+                    "citekey": citekey,
+                    "status": "cancelled",
+                }
+            if on_paper_start is not None:
+                on_paper_start(paper_item)
+            try:
+                res = self.analyze_paper(
+                    paper_key=paper_key,
+                    llm=llm,
+                    research_focuses=active_focuses,
+                    force=force,
+                    annotations_by_pdf=annotations_by_pdf,
+                    paper=paper_item if "title" in paper_item else None,
+                    rate_limiter=limiter,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to analyze paper %s (@%s): %s", paper_key, citekey, exc
+                )
+                if on_paper_done is not None:
+                    on_paper_done(paper_item, None, exc)
+                return {
+                    "key": paper_key,
+                    "citekey": citekey,
+                    "title": str(paper_item.get("title") or ""),
+                    "status": "failed",
+                    "error": str(exc),
+                }
+            if on_paper_done is not None:
+                on_paper_done(paper_item, res, None)
+            return res
+
+        analyzed_results = llm.run_parallel(
+            to_analyze,
+            worker,
+            max_workers=workers,
+        )
+        return [*skipped_results, *analyzed_results]
 
     def refresh_citations(self) -> dict[str, Any]:
         """

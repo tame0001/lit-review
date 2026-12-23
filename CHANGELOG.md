@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.0]
+
+### Added
+
+- **Batch LLM Analysis GUI & Background Job API (`/focuses`, `/api/sync/analyze*`):** Added non-blocking `AnalysisJobService` (`POST /api/sync/analyze`, `GET /api/sync/analyze/status`, `POST /api/sync/analyze/cancel`), root `BatchAnalyzeStore`, and a **Library LLM Analysis** panel on **Research Focuses** featuring **Analyze Unanalyzed**, opt-in **Re-analyze All** with inline confirmation, a **Workers (`1–10`, default `5`)** selector, live progress/cancellation/failed-paper disclosure, and a conditional `N unanalyzed` link in Reading Queue.
+
+### Changed
+
+- **Batch Analysis Reliability & Rate Limiting:** Upgraded `SyncService.analyze_library()` (shared by `make analyze` and the web GUI) to pre-filter already-analyzed papers when `force=False`, reuse pre-fetched Zotero metadata, pace requests with `SlidingWindowRateLimiter` (`18 req/60s`), isolate per-paper failures, and support graceful cancellation.
+- **Reading Queue Score Distribution:** Removed the separate Unread Papers KPI block and replaced the static 5-bar vertical histogram with a full-width, filter-reactive 7-bucket (`0–19`, `20–39`, `40–49`, `50–59`, `60–69`, `70–79`, `80+`) horizontal proportional stacked bar using a high-contrast alternating palette, count-only tooltips, multi-bucket toggle filtering, and a conditional `unanalyzed` link to `/focuses`.
+
+### Fixed
+
+- **PDF Font Decoding (`fonttools`):** Restore `"fonttools>=4.69.1"` in `pyproject.toml` and `uv.lock` so `pypdf` decodes CFF Type1 / TrueType fonts without warnings.
+- **UTF-8 Surrogate Sanitization:** Add `sanitize_utf8()` in `backend/app/text_utils.py` and apply it in `ZoteroService.get_pdf_full_text()`, `LLMService._chat_json()`, and `atomic_write_text()` to repair split UTF-16 math surrogate pairs and strip unpaired surrogates (preventing `UnicodeEncodeError: surrogates not allowed` in `httpx2` JSON requests).
+
+---
+
 ## [0.6.0]
 
 ### Added

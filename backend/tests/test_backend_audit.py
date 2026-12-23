@@ -19,12 +19,17 @@ from app.exceptions import (
 from app.services.scite_service import SciteService
 
 from app.dependencies import (
+    get_analysis_job_service,
     get_index_service,
     get_llm_service,
     get_obsidian_service,
     get_settings,
     get_sync_service,
     get_zotero_service,
+)
+from app.services.analysis_job_service import (
+    AnalysisJobConflictError,
+    AnalysisJobService,
 )
 from app.main import app
 from app.services.index_service import (
@@ -39,6 +44,7 @@ from app.services.obsidian_service import ObsidianService
 from app.services.scoring import calculate_priority_score, resolve_relevance_score
 from app.services.sync_service import SyncService
 from app.services.zotero_service import ZoteroService
+from app.text_utils import sanitize_utf8
 
 
 class TestZoteroAndObsidianAudit(unittest.TestCase):
@@ -1601,3 +1607,328 @@ class TestIndexAndRouters(unittest.TestCase):
             mock_get.call_args_list[1].args[0],
             f"{SciteService.BASE_URL}/citations/{encoded_doi}?classification=contrasting",
         )
+
+    def test_sanitize_utf8_repairs_pairs_and_strips_lone_surrogates(self):
+        self.assertEqual(sanitize_utf8("\ud835\udc65"), "𝑥")
+        self.assertEqual(sanitize_utf8("a\ud835b"), "ab")
+        self.assertEqual(sanitize_utf8("a\udc65b"), "ab")
+        self.assertEqual(sanitize_utf8("\udc65\ud835"), "")
+        self.assertEqual(sanitize_utf8("\ufeffhello"), "\ufeffhello")
+        normal = "café 日本語 𝑥 🧪"
+        self.assertEqual(sanitize_utf8(normal), normal)
+        self.assertEqual(
+            sanitize_utf8("\ud835\udc65 + \ud835").encode("utf-8"),
+            "𝑥 + ".encode("utf-8"),
+        )
+
+    def test_get_pdf_full_text_sanitizes_surrogates(self):
+        zot = ZoteroService.__new__(ZoteroService)
+        zot.is_local_available = True
+        zot.cloud_client = None
+        zot.http_client = MagicMock()
+        pdf_resp = MagicMock(status_code=200, content=b"%PDF-fake")
+        zot.http_client.get.return_value = pdf_resp
+
+        fake_page = MagicMock()
+        fake_page.extract_text.return_value = "var \ud835\udc65 and lone \ud835 end"
+        fake_reader = MagicMock(pages=[fake_page])
+
+        with (
+            patch.object(
+                zot,
+                "_get_pdf_attachments",
+                return_value=[{"data": {"key": "PDF1"}}],
+            ),
+            patch(
+                "app.services.zotero_service.PdfReader",
+                return_value=fake_reader,
+            ),
+        ):
+            full_text = zot.get_pdf_full_text("PAPER1")
+
+        self.assertIsNotNone(full_text)
+        assert full_text is not None
+        self.assertIn("var 𝑥 and lone  end", full_text)
+        full_text.encode("utf-8")
+
+    def test_llm_chat_json_sanitizes_prompt_for_httpx_encoding(self):
+        llm = LLMService(api_key="test-key")
+        ok_resp = MagicMock()
+        ok_resp.raise_for_status.return_value = None
+        ok_resp.json.return_value = {
+            "choices": [{"message": {"content": '{"ok": true}'}}]
+        }
+        captured_bytes: list[bytes] = []
+
+        def fake_post(url: str, **kwargs):
+            req = httpx2.Request("POST", url, json=kwargs["json"])
+            captured_bytes.append(req.content)
+            return ok_resp
+
+        with patch.object(llm.client, "post", side_effect=fake_post):
+            result = llm._chat_json("check \ud835 and \ud835\udc65")
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(len(captured_bytes), 1)
+        self.assertIn("𝑥".encode("utf-8"), captured_bytes[0])
+
+    def test_atomic_write_text_sanitizes_utf8_surrogates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "note.md"
+            atomic_write_text(target, "math \ud835\udc65 and lone \ud835")
+            written = target.read_text(encoding="utf-8")
+            self.assertEqual(written, "math 𝑥 and lone ")
+
+    def test_analyze_library_prefilters_isolates_errors_cancels_and_forwards_limiter(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            obs = ObsidianService(root / "vault")
+            obs.create_or_update_literature_note(
+                paper_metadata={
+                    "key": "DONE1",
+                    "citekey": "done2024",
+                    "title": "Already Done",
+                    "year": 2024,
+                },
+                llm_insights={
+                    "method_of_study": "Survey",
+                    "key_findings": ["x"],
+                    "limitations": ["y"],
+                },
+                llm_source="abstract",
+                priority_scores={"priority_score": 10.0, "manual_bonus": 0.0},
+            )
+
+            zot = MagicMock()
+            zot.get_read_papers.return_value = [
+                {"key": "DONE1", "citekey": "done2024", "title": "Already Done"},
+                {"key": "FAIL1", "citekey": "fail2025", "title": "Broken Paper"},
+                {"key": "OK1", "citekey": "ok2025", "title": "Good Paper"},
+                {"key": "SKIP1", "citekey": "skip2025", "title": "Cancelled Later"},
+            ]
+            zot.get_local_annotations_by_pdf.return_value = {}
+            zot.get_paper_metadata.side_effect = AssertionError(
+                "Should reuse pre-fetched paper metadata when title is present"
+            )
+
+            sync = SyncService(
+                zotero_service=zot,
+                scite_service=MagicMock(),
+                obsidian_service=obs,
+                index_service=IndexService(root / "index.db"),
+                state_path=root / ".sync_state.json",
+            )
+            cancel_event = threading.Event()
+            limiter = object()
+            plans: list[tuple[int, int]] = []
+            started: list[str] = []
+            done_events: list[tuple[str, str | None, bool]] = []
+
+            def fake_analyze_paper(**kwargs):
+                key = kwargs["paper_key"]
+                self.assertIsNotNone(kwargs["paper"])
+                self.assertIs(kwargs["rate_limiter"], limiter)
+                if key == "FAIL1":
+                    raise RuntimeError("LLM exploded")
+                if key == "OK1":
+                    cancel_event.set()
+                return {
+                    "key": key,
+                    "citekey": kwargs["paper"]["citekey"],
+                    "status": "analyzed",
+                }
+
+            sync.analyze_paper = fake_analyze_paper  # type: ignore[method-assign]
+            llm = MagicMock()
+            llm.run_parallel.side_effect = lambda items, fn, max_workers=5: [
+                fn(item) for item in items
+            ]
+
+            results = sync.analyze_library(
+                llm=llm,
+                research_focuses=[{"title": "Focus"}],
+                force=False,
+                max_workers=12,
+                rate_limiter=limiter,  # type: ignore[arg-type]
+                cancel_event=cancel_event,
+                on_plan=lambda q, s: plans.append((q, s)),
+                on_paper_start=lambda p: started.append(str(p["citekey"])),
+                on_paper_done=lambda p, res, exc: done_events.append(
+                    (
+                        str(p["citekey"]),
+                        res["status"] if res else None,
+                        exc is not None,
+                    )
+                ),
+            )
+
+            self.assertEqual(plans, [(3, 1)])
+            self.assertEqual(started, ["fail2025", "ok2025"])
+            self.assertEqual(
+                done_events,
+                [("fail2025", None, True), ("ok2025", "analyzed", False)],
+            )
+            self.assertEqual(
+                [r["status"] for r in results],
+                ["skipped_already_analyzed", "failed", "analyzed", "cancelled"],
+            )
+            self.assertEqual(llm.run_parallel.call_args.kwargs["max_workers"], 10)
+
+    def test_analysis_job_service_lifecycle_conflict_key_check_warning_and_cancel(self):
+        # 1) Missing API key fails immediately before starting thread
+        llm_missing = MagicMock()
+        llm_missing._require_api_key.side_effect = LLMUnavailableError(
+            "Missing GENAI_API_KEY"
+        )
+        svc_missing = AnalysisJobService(
+            sync_service=MagicMock(), llm_service=llm_missing
+        )
+        with self.assertRaises(LLMUnavailableError):
+            svc_missing.start()
+        self.assertEqual(svc_missing.get_status()["status"], "idle")
+
+        # 2) Happy path with empty active focuses warning + per-paper failure + conflict guard
+        gate = threading.Event()
+        entered = threading.Event()
+
+        def fake_analyze_library(**kwargs):
+            kwargs["on_plan"](2, 1)
+            p1 = {"key": "P1", "citekey": "p1", "title": "Paper One"}
+            p2 = {"key": "P2", "citekey": "p2", "title": "Paper Two"}
+            kwargs["on_paper_start"](p1)
+            entered.set()
+            gate.wait(timeout=2.0)
+            kwargs["on_paper_done"](p1, {"status": "analyzed"}, None)
+            kwargs["on_paper_start"](p2)
+            kwargs["on_paper_done"](p2, None, RuntimeError("timeout"))
+            return []
+
+        sync_mock = MagicMock()
+        sync_mock.analyze_library.side_effect = fake_analyze_library
+        llm_ok = MagicMock()
+        llm_ok._require_api_key.return_value = None
+        svc = AnalysisJobService(sync_service=sync_mock, llm_service=llm_ok)
+
+        with patch(
+            "app.services.analysis_job_service.settings.get_research_focuses",
+            return_value={"focuses": []},
+        ):
+            started = svc.start(force=False, max_workers=5)
+            self.assertEqual(started["status"], "preparing")
+            self.assertIn("No active research focuses", started["warning"] or "")
+            self.assertTrue(entered.wait(timeout=2.0))
+
+            with self.assertRaises(AnalysisJobConflictError):
+                svc.start(force=True)
+
+            running = svc.get_status()
+            self.assertEqual(running["status"], "running")
+            self.assertEqual(running["total"], 2)
+            self.assertEqual(running["skipped"], 1)
+            self.assertEqual(running["active_papers"], ["p1"])
+
+            gate.set()
+            assert svc._thread is not None
+            svc._thread.join(timeout=2.0)
+
+        done = svc.get_status()
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["processed"], 2)
+        self.assertEqual(done["analyzed"], 1)
+        self.assertEqual(done["skipped"], 1)
+        self.assertEqual(done["failed"], 1)
+        self.assertEqual(done["errors"][0]["citekey"], "p2")
+        self.assertEqual(done["active_papers"], [])
+
+        # 3) Cancel transitions preparing/running -> cancelling -> cancelled
+        cancel_entered = threading.Event()
+
+        def cancellable_run(**kwargs):
+            kwargs["on_plan"](1, 0)
+            cancel_entered.set()
+            kwargs["cancel_event"].wait(timeout=2.0)
+            return []
+
+        sync_mock.analyze_library.side_effect = cancellable_run
+        with patch(
+            "app.services.analysis_job_service.settings.get_research_focuses",
+            return_value={"focuses": [{"title": "AI"}]},
+        ):
+            svc.start(force=False)
+            self.assertTrue(cancel_entered.wait(timeout=2.0))
+            cancelling = svc.cancel()
+            self.assertEqual(cancelling["status"], "cancelling")
+            assert svc._thread is not None
+            svc._thread.join(timeout=2.0)
+        self.assertEqual(svc.get_status()["status"], "cancelled")
+
+    def test_batch_analyze_router_precedence_and_status_codes(self):
+        jobs_mock = MagicMock()
+        sync_mock = MagicMock()
+        idle_payload = {
+            "status": "idle",
+            "job_id": None,
+            "force": False,
+            "max_workers": 5,
+            "total": 0,
+            "processed": 0,
+            "analyzed": 0,
+            "skipped": 0,
+            "failed": 0,
+            "active_papers": [],
+            "last_completed": None,
+            "errors": [],
+            "warning": None,
+            "started_at": None,
+            "finished_at": None,
+        }
+        jobs_mock.start.return_value = {
+            **idle_payload,
+            "status": "preparing",
+            "job_id": "abc123",
+        }
+        jobs_mock.get_status.return_value = idle_payload
+        jobs_mock.cancel.return_value = {
+            **idle_payload,
+            "status": "cancelling",
+            "job_id": "abc123",
+        }
+
+        prev_jobs = app.dependency_overrides.get(get_analysis_job_service)
+        prev_sync = app.dependency_overrides.get(get_sync_service)
+        app.dependency_overrides[get_analysis_job_service] = lambda: jobs_mock
+        app.dependency_overrides[get_sync_service] = lambda: sync_mock
+        try:
+            r_start = self.client.post(
+                "/api/sync/analyze", json={"force": False, "max_workers": 5}
+            )
+            self.assertEqual(r_start.status_code, 202)
+            self.assertEqual(r_start.json()["status"], "preparing")
+            sync_mock.sync_paper.assert_not_called()
+
+            jobs_mock.start.side_effect = AnalysisJobConflictError("already running")
+            r_conflict = self.client.post("/api/sync/analyze", json={})
+            self.assertEqual(r_conflict.status_code, 409)
+
+            jobs_mock.start.side_effect = LLMUnavailableError("missing key")
+            r_missing_key = self.client.post("/api/sync/analyze", json={})
+            self.assertEqual(r_missing_key.status_code, 503)
+
+            r_status = self.client.get("/api/sync/analyze/status")
+            self.assertEqual(r_status.status_code, 200)
+            self.assertEqual(r_status.json()["status"], "idle")
+
+            r_cancel = self.client.post("/api/sync/analyze/cancel")
+            self.assertEqual(r_cancel.status_code, 200)
+            self.assertEqual(r_cancel.json()["status"], "cancelling")
+        finally:
+            if prev_jobs is None:
+                app.dependency_overrides.pop(get_analysis_job_service, None)
+            else:
+                app.dependency_overrides[get_analysis_job_service] = prev_jobs
+            if prev_sync is None:
+                app.dependency_overrides.pop(get_sync_service, None)
+            else:
+                app.dependency_overrides[get_sync_service] = prev_sync

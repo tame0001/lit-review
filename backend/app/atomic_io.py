@@ -4,9 +4,13 @@ import os
 from pathlib import Path
 import tempfile
 
+from .text_utils import sanitize_utf8
+
 
 def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
     """Write text to a hidden temp file in `path.parent`, fsync, and replace `path`."""
+    if encoding.lower().replace("-", "") == "utf8":
+        content = sanitize_utf8(content)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     try:

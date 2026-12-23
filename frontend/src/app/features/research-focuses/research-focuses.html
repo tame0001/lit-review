@@ -8,6 +8,180 @@
     </div>
   </div>
 
+  <!-- Library LLM Analysis -->
+  <mat-card appearance="outlined" class="analyze-card">
+    <mat-card-content>
+      <div class="analyze-toolbar">
+        <div class="analyze-summary">
+          <h2 class="section-heading">Library LLM Analysis</h2>
+          <p class="analyze-subtitle">
+            <span>{{ activeFocusCount() }} active focus(es)</span>
+            @if (!loadingCounts()) {
+              <span>·</span>
+              <span>{{ analyzedPapers() }} / {{ totalPapers() }} analyzed</span>
+              <span>({{ unanalyzedPapers() }} unanalyzed)</span>
+            }
+          </p>
+        </div>
+
+        <div class="analyze-controls">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="workers-field">
+            <mat-label>Workers</mat-label>
+            <mat-select [formControl]="workersControl" aria-label="Concurrent analysis workers">
+              @for (w of workerOptions; track w) {
+                <mat-option [value]="w">{{ w === 5 ? '5 (default)' : w }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+
+          <button
+            matButton="tonal"
+            type="button"
+            [disabled]="
+              loadingCounts() ||
+              unanalyzedPapers() === 0 ||
+              analyzeStore.isRunning() ||
+              analyzeStore.starting()
+            "
+            (click)="startAnalyzeUnanalyzed()"
+          >
+            <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">auto_awesome</mat-icon>
+            <span>Analyze Unanalyzed ({{ unanalyzedPapers() }})</span>
+          </button>
+
+          <button
+            matIconButton
+            type="button"
+            [matMenuTriggerFor]="analyzeMenu"
+            aria-label="More analysis options"
+            [disabled]="
+              loadingCounts() ||
+              totalPapers() === 0 ||
+              analyzeStore.isRunning() ||
+              analyzeStore.starting()
+            "
+          >
+            <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">more_vert</mat-icon>
+          </button>
+          <mat-menu #analyzeMenu="matMenu">
+            <button mat-menu-item type="button" (click)="promptReanalyzeAll()">
+              <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">refresh</mat-icon>
+              <span>Re-analyze All Papers…</span>
+            </button>
+          </mat-menu>
+        </div>
+      </div>
+
+      @if (!loading() && activeFocusCount() === 0) {
+        <p class="focus-warning-line">
+          No active research focuses — papers will receive a 0.0 relevance score until at least one
+          focus is active.
+        </p>
+      }
+
+      @if (confirmReanalyzeAll() && !analyzeStore.isRunning()) {
+        <div class="confirm-box" role="alert">
+          <p class="confirm-text">
+            <strong>Re-analyze all {{ totalPapers() }} papers?</strong> This overwrites existing LLM
+            summaries (personal notes, manual bonus, and status overrides are preserved) and may
+            take several minutes with {{ maxWorkers() }} worker(s) at Purdue GenAI's 20 req/min
+            limit.
+          </p>
+          <div class="confirm-actions">
+            <button matButton="filled" type="button" (click)="confirmAndStartReanalyzeAll()">
+              Start Re-analyze All
+            </button>
+            <button matButton="text" type="button" (click)="cancelReanalyzePrompt()">Cancel</button>
+          </div>
+        </div>
+      }
+
+      @if (analyzeStore.showPanel() || analyzeStore.errorMessage()) {
+        @let s = analyzeStore.status();
+        <div class="analyze-progress" role="status" aria-live="polite">
+          <div class="analyze-header">
+            <div class="analyze-title-row">
+              <span
+                class="pill"
+                [class.pill-running]="analyzeStore.isRunning()"
+                [class.pill-completed]="s.status === 'completed'"
+                [class.pill-cancelled]="s.status === 'cancelled'"
+                [class.pill-failed]="s.status === 'failed'"
+              >
+                {{ s.status }}
+              </span>
+              <strong>{{ s.force ? 'Re-analyzing Library' : 'Batch LLM Analysis' }}</strong>
+              @if (s.total > 0) {
+                <span class="num-cell">{{ s.processed }} / {{ s.total }}</span>
+              }
+            </div>
+            @if (analyzeStore.isRunning()) {
+              <button
+                matButton="outlined"
+                type="button"
+                [disabled]="analyzeStore.cancellingRequest() || s.status === 'cancelling'"
+                (click)="analyzeStore.cancel()"
+              >
+                {{ s.status === 'cancelling' ? 'Cancelling…' : 'Cancel' }}
+              </button>
+            } @else {
+              <button matButton="text" type="button" (click)="analyzeStore.dismiss()">
+                Dismiss
+              </button>
+            }
+          </div>
+
+          @if (s.status !== 'idle') {
+            <mat-progress-bar
+              [mode]="s.status === 'preparing' ? 'indeterminate' : 'determinate'"
+              [value]="analyzeStore.progressPercent()"
+              aria-label="Batch LLM analysis progress"
+            />
+            <div class="analyze-meta">
+              <span>{{ s.analyzed }} analyzed</span>
+              <span>·</span>
+              <span>{{ s.skipped }} skipped</span>
+              <span>·</span>
+              <span>{{ s.failed }} failed</span>
+              <span>·</span>
+              <span>{{ s.max_workers }} workers</span>
+              @if (s.active_papers.length > 0) {
+                <span>· Active:</span>
+                @for (ck of s.active_papers; track ck) {
+                  <span class="citekey-pill">&#64;{{ ck }}</span>
+                }
+              } @else if (s.last_completed) {
+                <span>· Last: &#64;{{ s.last_completed }}</span>
+              }
+            </div>
+          }
+
+          @if (s.warning) {
+            <p class="focus-warning-line">{{ s.warning }}</p>
+          }
+
+          @if (analyzeStore.errorMessage(); as errMsg) {
+            <p class="analyze-error-line">{{ errMsg }}</p>
+          }
+
+          @if (s.errors.length > 0) {
+            <details class="analyze-errors">
+              <summary>Failed papers ({{ s.errors.length }})</summary>
+              <ul>
+                @for (errItem of s.errors; track errItem.key) {
+                  <li>
+                    <span class="citekey-pill">&#64;{{ errItem.citekey }}</span> —
+                    {{ errItem.error }}
+                  </li>
+                }
+              </ul>
+            </details>
+          }
+        </div>
+      }
+    </mat-card-content>
+  </mat-card>
+
   <!-- Add / Update Form -->
   <mat-card appearance="outlined">
     <mat-card-content>

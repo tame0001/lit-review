@@ -53,9 +53,31 @@ describe('ReadingQueue', () => {
       llm_source: 'neither',
       scite_total_citations: 2,
     },
+    {
+      key: 'K3',
+      version: 1,
+      citekey: 'lee2025',
+      title: 'Thermal Imaging Benchmarks',
+      authors: ['C. Lee'],
+      author_short: 'Lee',
+      year: 2025,
+      doi: '10.1000/3',
+      publication: 'IEEE',
+      tags: ['thermal'],
+      collections: ['C1'],
+      has_obsidian_note: true,
+      status: 'unread',
+      relevance_score: 30,
+      priority_score: 62,
+      manual_bonus: 0,
+      llm_analyzed: true,
+      llm_analyzed_at: '2026-01-01',
+      llm_source: 'abstract',
+      scite_total_citations: 5,
+    },
   ];
 
-  it('loads data only once on init even when syncVersion > 0, and reloads on subsequent sync', async () => {
+  it('renders filter-reactive 7-bucket distribution, supports multi-select filtering, and reloads on sync', async () => {
     const syncVersion = signal(2);
     const getCollections = vi.fn(() => of([{ key: 'C1', name: 'Crops', parent_key: null }]));
     const getPapers = vi.fn(() => of(samplePapers));
@@ -83,18 +105,52 @@ describe('ReadingQueue', () => {
     expect(getCollections).toHaveBeenCalledTimes(1);
     expect(getPapers).toHaveBeenCalledTimes(1);
 
-    // Filter using Reactive Form
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.textContent).toContain('Drought Monitoring');
-    expect(compiled.textContent).toContain('Soil Moisture Inversion');
+    expect(compiled.querySelector('.kpi-card')).toBeNull();
+    expect(compiled.querySelector('.distribution-stats')).toBeNull();
+    expect(compiled.querySelector('.dist-legend')).toBeNull();
+    expect(compiled.querySelector('.dist-bar')?.textContent?.trim()).toBe('');
 
+    const segments = Array.from(compiled.querySelectorAll<HTMLButtonElement>('.dist-segment'));
+    expect(segments.map((s) => s.getAttribute('aria-label'))).toEqual([
+      'Score 40–49: 1 paper',
+      'Score 60–69: 1 paper',
+      'Score 80+: 1 paper',
+    ]);
+
+    const unanalyzedLink = compiled.querySelector('a.unanalyzed-link');
+    expect(unanalyzedLink?.textContent?.trim()).toBe('1 unanalyzed');
+    expect(unanalyzedLink?.getAttribute('href')).toBe('/focuses');
+
+    // Multi-select two segments (40–49 and 80+) -> shows Jones and Smith, hides Lee
+    segments[0].click();
+    segments[2].click();
+    fixture.detectChanges();
+
+    expect(compiled.querySelector('table')?.textContent).toContain('Drought Monitoring');
+    expect(compiled.querySelector('table')?.textContent).toContain('Soil Moisture Inversion');
+    expect(compiled.querySelector('table')?.textContent).not.toContain('Thermal Imaging');
+
+    const clearBtn = Array.from(compiled.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Clear buckets (2)'),
+    );
+    expect(clearBtn).toBeTruthy();
+    clearBtn?.click();
+    fixture.detectChanges();
+    expect(compiled.querySelector('table')?.textContent).toContain('Thermal Imaging');
+
+    // Filter using Reactive Form -> distribution updates dynamically
     const searchInput = compiled.querySelector('input[type="search"]') as HTMLInputElement;
     searchInput.value = 'drought';
     searchInput.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
-    expect(compiled.textContent).toContain('Drought Monitoring');
-    expect(compiled.textContent).not.toContain('Soil Moisture Inversion');
+    const filteredSegments = Array.from(compiled.querySelectorAll('.dist-segment'));
+    expect(filteredSegments.map((s) => s.getAttribute('aria-label'))).toEqual([
+      'Score 80+: 1 paper',
+    ]);
+    expect(compiled.querySelector('table')?.textContent).toContain('Drought Monitoring');
+    expect(compiled.querySelector('table')?.textContent).not.toContain('Soil Moisture Inversion');
 
     // Subsequent sync triggers reload
     syncVersion.set(3);

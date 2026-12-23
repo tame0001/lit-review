@@ -1,70 +1,46 @@
 <section class="queue-page">
-  <div class="overview-grid">
-    <!-- Unread KPI Card -->
-    <mat-card appearance="outlined" class="kpi-card">
-      <mat-card-content>
-        <span class="kpi-label">Unread Papers</span>
-        <strong class="kpi-value">{{ unreadCount() }}</strong>
-        <div class="kpi-meta">
-          <span>{{ papers().length }} total</span>
-          <span>·</span>
-          <span>{{ readCount() }} read</span>
-          <span>·</span>
-          <span>{{ analyzedCount() }} LLM analyzed</span>
-        </div>
-      </mat-card-content>
-    </mat-card>
-
-    <!-- Unread Score Histogram -->
-    <mat-card appearance="outlined" class="histogram-card">
-      <mat-card-content>
-        <div class="histogram-header">
-          <div>
-            <h2 class="card-title">Unread Paper Score Distribution</h2>
-            <p class="card-subtitle">Priority scores for unread papers (click a bar to filter)</p>
-          </div>
-          @if (selectedBinId()) {
-            <button matButton="text" type="button" (click)="selectedBinId.set(null); resetPage()">
-              Clear bin ({{ selectedBinId() }})
+  <!-- Full-Width Dynamic Horizontal Score Distribution -->
+  <mat-card appearance="outlined" class="distribution-card">
+    <mat-card-content>
+      <div class="distribution-header">
+        <h2 class="card-title">{{ scopeLabel() }} Score Distribution</h2>
+        <div class="distribution-actions">
+          @if (unanalyzedCount() > 0) {
+            <a routerLink="/focuses" class="unanalyzed-link">{{ unanalyzedCount() }} unanalyzed</a>
+          }
+          @if (selectedBinCount() > 0) {
+            <button matButton="text" type="button" (click)="clearSelectedBins()">
+              Clear buckets ({{ selectedBinCount() }})
             </button>
           }
         </div>
+      </div>
 
-        @if (unreadCount() === 0 && !loading()) {
-          <div class="histogram-empty">
-            No unread papers right now. Add papers in Zotero and run Sync.
-          </div>
-        } @else {
-          <div
-            class="histogram-bars"
-            role="group"
-            aria-label="Unread paper priority score histogram"
-          >
-            @for (bin of unreadHistogram(); track bin.id) {
+      @if (baseFilteredPapers().length === 0 && !loading()) {
+        <div class="distribution-empty">No papers match the current filters.</div>
+      } @else {
+        <div class="dist-bar" role="group" aria-label="Priority score distribution">
+          @for (bin of scoreBuckets(); track bin.id) {
+            @if (bin.count > 0) {
+              @let paperLabel = bin.count === 1 ? 'paper' : 'papers';
               <button
                 type="button"
-                class="bin-column"
-                [class.is-active]="selectedBinId() === bin.id"
-                [attr.aria-pressed]="selectedBinId() === bin.id"
-                [attr.aria-label]="'Score ' + bin.label + ': ' + bin.count + ' unread papers'"
-                (click)="toggleHistogramBin(bin.id)"
-              >
-                <span class="bin-count">{{ bin.count }}</span>
-                <div class="bin-track">
-                  <div
-                    class="bin-fill"
-                    [style.height.%]="bin.percentHeight"
-                    [class.is-empty]="bin.count === 0"
-                  ></div>
-                </div>
-                <span class="bin-label">{{ bin.label }}</span>
-              </button>
+                class="dist-segment"
+                [style.flex-grow]="bin.count"
+                [style.--seg-color]="bin.color"
+                [class.is-selected]="isBinSelected(bin.id)"
+                [class.is-dimmed]="selectedBinCount() > 0 && !isBinSelected(bin.id)"
+                [attr.aria-pressed]="isBinSelected(bin.id)"
+                [attr.aria-label]="'Score ' + bin.label + ': ' + bin.count + ' ' + paperLabel"
+                [matTooltip]="'Score ' + bin.label + ': ' + bin.count + ' ' + paperLabel"
+                (click)="toggleBin(bin.id)"
+              ></button>
             }
-          </div>
-        }
-      </mat-card-content>
-    </mat-card>
-  </div>
+          }
+        </div>
+      }
+    </mat-card-content>
+  </mat-card>
 
   <!-- Filter Toolbar -->
   <mat-card appearance="outlined" class="filters-card">

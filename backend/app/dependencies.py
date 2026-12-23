@@ -12,6 +12,7 @@ from .services.llm_service import LLMService
 from .services.index_service import IndexService
 from .services.citation_service import CitationService
 from .services.scoping_service import ScopingService
+from .services.analysis_job_service import AnalysisJobService
 
 
 def get_settings() -> Settings:
@@ -68,6 +69,14 @@ def get_scoping_service() -> ScopingService:
     return ScopingService(llm_service=get_llm_service())
 
 
+@lru_cache
+def get_analysis_job_service() -> AnalysisJobService:
+    return AnalysisJobService(
+        sync_service=get_sync_service(),
+        llm_service=get_llm_service(),
+    )
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ZoteroDep = Annotated[ZoteroService, Depends(get_zotero_service)]
 SciteDep = Annotated[SciteService, Depends(get_scite_service)]
@@ -77,3 +86,4 @@ SyncDep = Annotated[SyncService, Depends(get_sync_service)]
 LLMDep = Annotated[LLMService, Depends(get_llm_service)]
 CitationDep = Annotated[CitationService, Depends(get_citation_service)]
 ScopingDep = Annotated[ScopingService, Depends(get_scoping_service)]
+AnalysisJobDep = Annotated[AnalysisJobService, Depends(get_analysis_job_service)]

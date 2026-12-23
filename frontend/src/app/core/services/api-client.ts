@@ -3,6 +3,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Observable, tap } from 'rxjs';
 import {
   AnalyzePaperResult,
+  BatchAnalyzeStatus,
   BonusUpdateResponse,
   CitationScreenResponse,
   CitationVerifyResponse,
@@ -74,12 +75,31 @@ export class ApiClient {
     });
   }
 
+  notifyDataChanged(): void {
+    this.syncVersion.update((v) => v + 1);
+  }
+
   syncAll(forceFull = false): Observable<SyncAllResponse> {
     return this.http
       .post<SyncAllResponse>(`${this.baseUrl}/sync`, null, {
         params: new HttpParams().set('force_full', String(forceFull)),
       })
-      .pipe(tap(() => this.syncVersion.update((v) => v + 1)));
+      .pipe(tap(() => this.notifyDataChanged()));
+  }
+
+  startBatchAnalyze(force = false, maxWorkers = 5): Observable<BatchAnalyzeStatus> {
+    return this.http.post<BatchAnalyzeStatus>(`${this.baseUrl}/sync/analyze`, {
+      force,
+      max_workers: maxWorkers,
+    });
+  }
+
+  getBatchAnalyzeStatus(): Observable<BatchAnalyzeStatus> {
+    return this.http.get<BatchAnalyzeStatus>(`${this.baseUrl}/sync/analyze/status`);
+  }
+
+  cancelBatchAnalyze(): Observable<BatchAnalyzeStatus> {
+    return this.http.post<BatchAnalyzeStatus>(`${this.baseUrl}/sync/analyze/cancel`, {});
   }
 
   getResearchFocuses(activeOnly = false): Observable<ResearchFocusListResponse> {

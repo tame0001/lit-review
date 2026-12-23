@@ -100,6 +100,44 @@ class AnalyzePaperResult(BaseModel):
     path: str | None = None
 
 
+class BatchAnalyzeRequest(BaseModel):
+    force: bool = False
+    max_workers: int = Field(default=5, ge=1, le=10)
+
+
+class BatchAnalyzeErrorItem(BaseModel):
+    key: str
+    citekey: str
+    title: str
+    error: str
+
+
+class BatchAnalyzeStatusResponse(BaseModel):
+    status: Literal[
+        "idle",
+        "preparing",
+        "running",
+        "cancelling",
+        "completed",
+        "cancelled",
+        "failed",
+    ]
+    job_id: str | None = None
+    force: bool = False
+    max_workers: int = 5
+    total: int = 0
+    processed: int = 0
+    analyzed: int = 0
+    skipped: int = 0
+    failed: int = 0
+    active_papers: list[str] = Field(default_factory=list)
+    last_completed: str | None = None
+    errors: list[BatchAnalyzeErrorItem] = Field(default_factory=list)
+    warning: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
 class RefreshCitationsResponse(BaseModel):
     checked: int
     updated: int

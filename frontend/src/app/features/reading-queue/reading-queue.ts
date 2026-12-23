@@ -13,18 +13,29 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import { CollectionItem, PaperSummary } from '../../core/models/paper.model';
 import { ApiClient } from '../../core/services/api-client';
 
-export interface HistogramBin {
+export interface ScoreBucket {
   id: string;
   label: string;
   min: number;
   max: number;
+  color: string;
   count: number;
-  percentHeight: number;
 }
+
+const SCORE_BUCKET_SPECS: readonly Omit<ScoreBucket, 'count'>[] = [
+  { id: '0-19', label: '0–19', min: -Infinity, max: 20, color: '#94a3b8' },
+  { id: '20-39', label: '20–39', min: 20, max: 40, color: '#2563eb' },
+  { id: '40-49', label: '40–49', min: 40, max: 50, color: '#f59e0b' },
+  { id: '50-59', label: '50–59', min: 50, max: 60, color: '#7c3aed' },
+  { id: '60-69', label: '60–69', min: 60, max: 70, color: '#0d9488' },
+  { id: '70-79', label: '70–79', min: 70, max: 80, color: '#ea580c' },
+  { id: '80+', label: '80+', min: 80, max: Infinity, color: '#16a34a' },
+];
 
 @Component({
   selector: 'app-reading-queue',
@@ -43,6 +54,7 @@ export interface HistogramBin {
     MatSelectModule,
     MatSnackBarModule,
     MatTableModule,
+    MatTooltipModule,
   ],
   templateUrl: './reading-queue.html',
   styleUrl: './reading-queue.scss',
@@ -94,7 +106,8 @@ export class ReadingQueue implements OnInit {
   protected readonly collectionFilter = signal('');
   protected readonly tagFilter = signal('');
   protected readonly llmFilter = signal<'all' | 'analyzed' | 'unanalyzed'>('all');
-  protected readonly selectedBinId = signal<string | null>(null);
+  protected readonly selectedBinIds = signal<Set<string>>(new Set());
+  protected readonly selectedBinCount = computed(() => this.selectedBinIds().size);
   protected readonly pageIndex = signal(0);
   protected readonly pageSize = signal(25);
 
@@ -109,6 +122,9 @@ export class ReadingQueue implements OnInit {
   protected readonly analyzedCount = computed(
     () => this.papers().filter((p) => p.llm_analyzed).length,
   );
+  protected readonly unanalyzedCount = computed(() =>
+    Math.max(0, this.papers().length - this.analyzedCount()),
+  );
 
   protected readonly availableTags = computed(() => {
     const tagSet = new Set<string>();
@@ -120,59 +136,57 @@ export class ReadingQueue implements OnInit {
     return Array.from(tagSet).sort((a, b) => a.localeCompare(b));
   });
 
-  protected readonly unreadHistogram = computed<HistogramBin[]>(() => {
-    const bins = [
-      { id: '0-19', label: '0–19', min: -Infinity, max: 20, count: 0 },
-      { id: '20-39', label: '20–39', min: 20, max: 40, count: 0 },
-      { id: '40-59', label: '40–59', min: 40, max: 60, count: 0 },
-      { id: '60-79', label: '60–79', min: 60, max: 80, count: 0 },
-      { id: '80+', label: '80+', min: 80, max: Infinity, count: 0 },
-    ];
-
-    for (const p of this.unreadPapers()) {
-      const score = p.priority_score ?? 0;
-      for (const b of bins) {
-        if (score >= b.min && score < b.max) {
-          b.count += 1;
-          break;
-        }
-      }
-    }
-
-    const maxCount = Math.max(1, ...bins.map((b) => b.count));
-    return bins.map((b) => ({
-      ...b,
-      percentHeight: b.count === 0 ? 0 : Math.max(12, Math.round((b.count / maxCount) * 100)),
-    }));
+  protected readonly scopeLabel = computed(() => {
+    const status = this.statusFilter();
+    if (status === 'unread') return 'Unread';
+    if (status === 'read') return 'Read';
+    return 'All Papers';
   });
 
-  protected readonly filteredPapers = computed(() => {
+  protected readonly baseFilteredPapers = computed(() => {
     const query = this.searchQuery().trim().toLowerCase();
     const status = this.statusFilter();
     const collection = this.collectionFilter();
     const tag = this.tagFilter();
     const llm = this.llmFilter();
-    const binId = this.selectedBinId();
-    const activeBin = binId ? (this.unreadHistogram().find((b) => b.id === binId) ?? null) : null;
 
-    return this.papers()
+    return this.papers().filter((p) => {
+      if (status !== 'all' && p.status !== status) return false;
+      if (collection && !p.collections.includes(collection)) return false;
+      if (tag && !p.tags.includes(tag)) return false;
+      if (llm === 'analyzed' && !p.llm_analyzed) return false;
+      if (llm === 'unanalyzed' && p.llm_analyzed) return false;
+      if (query) {
+        const haystack = [p.title, p.citekey, ...p.authors].join(' ').toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
+      return true;
+    });
+  });
+
+  protected readonly scoreBuckets = computed<ScoreBucket[]>(() => {
+    const list = this.baseFilteredPapers();
+    const counts = SCORE_BUCKET_SPECS.map(() => 0);
+
+    for (const p of list) {
+      const score = p.priority_score ?? 0;
+      const idx = SCORE_BUCKET_SPECS.findIndex((b) => score >= b.min && score < b.max);
+      if (idx !== -1) counts[idx] += 1;
+    }
+
+    return SCORE_BUCKET_SPECS.map((spec, idx) => ({ ...spec, count: counts[idx] }));
+  });
+
+  protected readonly filteredPapers = computed(() => {
+    const selected = this.selectedBinIds();
+    const activeBins =
+      selected.size > 0 ? SCORE_BUCKET_SPECS.filter((b) => selected.has(b.id)) : null;
+
+    return this.baseFilteredPapers()
       .filter((p) => {
-        if (status !== 'all' && p.status !== status) return false;
-        if (collection && !p.collections.includes(collection)) return false;
-        if (tag && !p.tags.includes(tag)) return false;
-        if (llm === 'analyzed' && !p.llm_analyzed) return false;
-        if (llm === 'unanalyzed' && p.llm_analyzed) return false;
-        if (activeBin) {
-          const score = p.priority_score ?? 0;
-          if (p.status !== 'unread' || score < activeBin.min || score >= activeBin.max) {
-            return false;
-          }
-        }
-        if (query) {
-          const haystack = [p.title, p.citekey, ...p.authors].join(' ').toLowerCase();
-          if (!haystack.includes(query)) return false;
-        }
-        return true;
+        if (!activeBins) return true;
+        const score = p.priority_score ?? 0;
+        return activeBins.some((b) => score >= b.min && score < b.max);
       })
       .sort((a, b) => (b.priority_score ?? 0) - (a.priority_score ?? 0));
   });
@@ -212,8 +226,25 @@ export class ReadingQueue implements OnInit {
     });
   }
 
-  toggleHistogramBin(binId: string): void {
-    this.selectedBinId.update((current) => (current === binId ? null : binId));
+  isBinSelected(binId: string): boolean {
+    return this.selectedBinIds().has(binId);
+  }
+
+  toggleBin(binId: string): void {
+    this.selectedBinIds.update((current) => {
+      const next = new Set(current);
+      if (next.has(binId)) {
+        next.delete(binId);
+      } else {
+        next.add(binId);
+      }
+      return next;
+    });
+    this.pageIndex.set(0);
+  }
+
+  clearSelectedBins(): void {
+    this.selectedBinIds.set(new Set());
     this.pageIndex.set(0);
   }
 
@@ -234,7 +265,7 @@ export class ReadingQueue implements OnInit {
       tagFilter: '',
       llmFilter: 'all',
     });
-    this.selectedBinId.set(null);
+    this.selectedBinIds.set(new Set());
   }
 
   adjustBonus(paper: PaperSummary, delta: number): void {

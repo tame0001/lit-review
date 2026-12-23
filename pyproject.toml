@@ -1,11 +1,12 @@
 [project]
 name = "lit-review"
-version = "0.6.0"
+version = "0.7.0"
 description = "Personal literature review cockpit bridging Zotero, Scite.ai, Purdue GenAI, Obsidian, and Angular."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.163.*",
+    "fonttools>=4.69.1",  # optional pypdf dependency for CFF/TrueType font decoding
     "httpx2==2.16.*",
     "keyring==25.*",
     "pypdf==7.1.*",

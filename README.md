@@ -7,7 +7,7 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 ### Current
 - **Zotero & Obsidian Sync:** Syncs papers, citekeys, and color-coded PDF highlights into structured Obsidian notes without overwriting personal reading notes or manual status/bonus overrides.
 - **Priority Ranking & AI Triage:** Scores and summarizes papers against your active research focuses alongside Scite.ai citation signals and recency.
-- **Web Cockpit:** Filterable Reading Queue (by collection, tag, and read status), Paper Detail view with on-demand sync/analysis, and Research Focus management.
+- **Web Cockpit:** Filterable Reading Queue (with a dynamic 7-bucket horizontal score distribution bar and collection, tag, and read-status filters), Paper Detail view with on-demand sync/analysis, and Research Focus management with non-blocking Batch LLM Analysis (`1–10` workers, live progress/cancellation, and opt-in re-analysis).
 - **Chrome Extension:** Flags academic pages as you browse (`Read`, `Unread`, `New`, or `Backend Offline`), with popup lookup and right-click checking on any page or PDF.
 - **Citation Finder:** Two-stage manuscript helper (`/citations`) to screen indexed papers for a draft claim, review/select candidates, and verify verbatim quotes with page numbers.
 - **Claim Checker:** Verify a draft claim against 1–10 selected `Read` papers with full-text PDFs (`/claim-checker`) on a `-3` to `+3` support/contradiction scale (sorted descending) with multi-section verbatim quotes.
@@ -16,7 +16,6 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 
 ### Planned
 - **Local MCP Server ([MCP_SPEC.md](MCP_SPEC.md)):** Read-only `FastMCP` server mounted at `/mcp` inside FastAPI (`127.0.0.1:28101/mcp` + `--stdio`) powered by SQLite FTS5 for paper search and note reading.
-- **Citation Finder Live Progress:** Stream real-time batch and paper completion updates to the frontend during screening and verification.
 - **Concept Hubs & Research Gaps:** Browse `02-Concepts/` topic backlinks and `03-Research-Gaps/` contrasting-evidence summaries directly in the web UI.
 
 ## System Architecture
@@ -83,7 +82,7 @@ make analyze     # Run LLM scoring & extraction on unanalyzed papers only
 make citations   # Refresh Scite citation counts and recalculate priority scores
 make check       # Run backend, frontend, and extension lint/format/type/syntax checks
 make test        # Run backend, frontend, and extension unit tests
-make bump V=0.6.0 # Bump unified version across backend, frontend, and extension
+make bump V=0.7.0 # Bump unified version across backend, frontend, and extension
 make deploy      # Deploy latest GitHub release tag to local background service
 ```
 
@@ -94,6 +93,7 @@ make deploy      # Deploy latest GitHub release tag to local background service
 - `GET /api/papers` — Ranked paper list (served from `.lit_review_index.db`)
 - `GET /api/papers/{citekey}` — Parsed Obsidian note + metadata
 - `POST /api/sync` — Incremental Zotero → Scite → Obsidian delta sync
+- `POST /api/sync/analyze`, `GET /api/sync/analyze/status`, `POST /api/sync/analyze/cancel` — Non-blocking batch LLM analysis job control and live progress
 - `POST /api/citations/check` — Claim Checker (`-3..+3` read/full-PDF verification across 1–10 papers)
 - `POST /api/papers/{citekey}/ask` — Paper Q&A (structured factual extraction with abstract fallback)
 - `/api/scoping/*` — Scoping Review sessions, Stage A bulk screen, Stage B look-ahead queue, CSV & `.ris` exports

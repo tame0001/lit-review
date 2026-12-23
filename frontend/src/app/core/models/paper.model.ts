@@ -303,3 +303,31 @@ export interface ScopingDecideResponse {
   prefetched_started: number;
   counts: ScopingProgressCounts;
 }
+
+export type BatchAnalyzeState =
+  'idle' | 'preparing' | 'running' | 'cancelling' | 'completed' | 'cancelled' | 'failed';
+
+export interface BatchAnalyzeErrorItem {
+  key: string;
+  citekey: string;
+  title: string;
+  error: string;
+}
+
+export interface BatchAnalyzeStatus {
+  status: BatchAnalyzeState;
+  job_id: string | null;
+  force: boolean;
+  max_workers: number;
+  total: number;
+  processed: number;
+  analyzed: number;
+  skipped: number;
+  failed: number;
+  active_papers: string[];
+  last_completed: string | null;
+  errors: BatchAnalyzeErrorItem[];
+  warning: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}

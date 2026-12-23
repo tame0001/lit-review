@@ -21,6 +21,156 @@
   font-weight: 600;
 }
 
+.analyze-card mat-card-content {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.analyze-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.85rem 1.25rem;
+}
+
+.analyze-summary .section-heading {
+  margin-bottom: 0.2rem;
+}
+
+.analyze-subtitle {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.analyze-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.workers-field {
+  width: 140px;
+}
+
+.confirm-box {
+  border: 1px solid var(--warning);
+  background: var(--warning-soft);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 0.9rem;
+}
+
+.confirm-text,
+.focus-warning-line,
+.analyze-error-line {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.focus-warning-line {
+  color: var(--warning);
+}
+
+.analyze-error-line {
+  color: var(--danger);
+}
+
+.confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.analyze-progress {
+  border-top: 1px solid var(--mat-sys-outline-variant);
+  padding-top: 0.75rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.analyze-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.analyze-title-row,
+.analyze-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.analyze-meta {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.num-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.pill {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  white-space: nowrap;
+  background: var(--mat-sys-surface-container-high);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.pill-running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pill-completed {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.pill-cancelled {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.pill-failed {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.citekey-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.analyze-errors {
+  font-size: 0.82rem;
+
+  ul {
+    margin: 0.35rem 0 0;
+    padding-inline-start: 1.25rem;
+    display: grid;
+    gap: 0.25rem;
+  }
+}
+
 .focus-form {
   display: flex;
   flex-wrap: wrap;
