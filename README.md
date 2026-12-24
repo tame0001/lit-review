@@ -17,6 +17,9 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 ### Planned
 - **Local MCP Server ([MCP_SPEC.md](MCP_SPEC.md)):** Read-only `FastMCP` server mounted at `/mcp` inside FastAPI (`127.0.0.1:28101/mcp` + `--stdio`) powered by SQLite FTS5 for paper search and note reading.
 - **Concept Hubs & Research Gaps:** Browse `02-Concepts/` topic backlinks and `03-Research-Gaps/` contrasting-evidence summaries directly in the web UI.
+- **UI Redesign with Google Stitch:** Use Google Stitch to redesign the web UI.
+- **Revisit Testing Scheme:** Review and define independent testing strategy and acceptance criteria across backend and frontend.
+- **OpenAPI TypeScript Client Generation:** Generate Angular TypeScript types and API client methods directly from FastAPI's `/openapi.json` (and optionally lint/fuzz with Spectral or Schemathesis).
 
 ## System Architecture
 
