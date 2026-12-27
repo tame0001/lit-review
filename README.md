@@ -5,6 +5,7 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 ## Features
 
 ### Current
+
 - **Zotero & Obsidian Sync:** Syncs papers, citekeys, and color-coded PDF highlights into structured Obsidian notes without overwriting personal reading notes or manual status/bonus overrides.
 - **Priority Ranking & AI Triage:** Scores and summarizes papers against your active research focuses alongside Scite.ai citation signals and recency.
 - **Web Cockpit:** Filterable Reading Queue (with a dynamic 7-bucket horizontal score distribution bar and collection, tag, and read-status filters), Paper Detail view with on-demand sync/analysis, and Research Focus management with non-blocking Batch LLM Analysis (`1–10` workers, live progress/cancellation, and opt-in re-analysis).
@@ -15,8 +16,10 @@ A personal research cockpit combining **Zotero**, **Scite.ai**, **Purdue GenAI**
 - **Scoping Review:** Dedicated `/scoping-review` tab for `.ris`/`.bib` exports with auto-deduplication, missing-abstract quarantine, optional Stage A bulk coarse screening, Stage B 3–5 paper look-ahead Q&A queue with editable overrides, and wide CSV / filtered `.ris` exports (backed by `.scoping_reviews.db`).
 
 ### Planned
+
 - **Local MCP Server ([MCP_SPEC.md](MCP_SPEC.md)):** Read-only `FastMCP` server mounted at `/mcp` inside FastAPI (`127.0.0.1:28101/mcp` + `--stdio`) powered by SQLite FTS5 for paper search and note reading.
 - **Concept Hubs & Research Gaps:** Browse `02-Concepts/` topic backlinks and `03-Research-Gaps/` contrasting-evidence summaries directly in the web UI.
+- **Predatory Venue & Quality Flags:** Check paper journals/publishers against open predatory watchlists (with OpenAlex/DOAJ cross-checks and custom allow/block overrides) to surface an advisory warning badge for potentially low-quality venues.
 - **UI Redesign with Google Stitch:** Use Google Stitch to redesign the web UI.
 - **Revisit Testing Scheme:** Review and define independent testing strategy and acceptance criteria across backend and frontend.
 - **OpenAPI TypeScript Client Generation:** Generate Angular TypeScript types and API client methods directly from FastAPI's `/openapi.json` (and optionally lint/fuzz with Spectral or Schemathesis).
@@ -112,24 +115,26 @@ See **[backend/README.md](backend/README.md)** for the full endpoint list.
 A local-only Manifest V3 Chrome extension (`extension/`) that tells you while browsing whether a paper is already in `.lit_review_index.db`.
 
 ### Features
+
 - **Automatic Paper Detection:** Reads structured `<meta>` tags (`citation_doi`, `citation_title`, `citation_arxiv_id`, `prism.doi`, DOI `dc.identifier`), JSON-LD `ScholarlyArticle`, and academic URLs (including `doi.org`, `arxiv.org/abs|pdf`, PubMed, and publisher DOI paths) with negligible page-load overhead (`document_idle`).
 - **5-State Toolbar Badge:**
   - Green `✓` — Paper is in your DB and marked **Read**
   - Blue `IN` — Paper is in your DB and marked **Unread**
   - Slate `NEW` — Academic paper detected, **not in DB**
   - Amber `!` — Academic paper detected, **backend unreachable**
-  - *(blank)* — General webpage
+  - _(blank)_ — General webpage
 - **Toolbar Popup:** Shows live backend status (`Online` paper count or `Backend unreachable` banner with **Retry**), current-tab match metadata (`@citekey`, `author_short · year`, `doi`), **Open in Lit Review** / **Copy `@citekey`** actions, an exact **Manual Lookup** box (DOI, `doi.org` URL, arXiv ID, or exact title), and configurable local URLs.
 - **Right-Click Context Menu:** Select any DOI, arXiv ID, or title (or right-click a DOI/arXiv link) → **Check in Lit Review** to get an inline toast on webpages or a Chrome notification on PDF/restricted tabs.
 
 See **[extension/README.md](extension/README.md)** for full details and troubleshooting.
 
 ### How to Install (Local Unpacked)
+
 1. Start the backend server from the repo root:
    ```bash
    make backend
    ```
-   *(Optional: run `make dev` if you also want the web UI on `http://localhost:4200` for **Open in Lit Review** links.)*
+   _(Optional: run `make dev` if you also want the web UI on `http://localhost:4200` for **Open in Lit Review** links.)_
 2. Open `chrome://extensions` in Google Chrome and enable **Developer mode** (top-right toggle).
 3. Click **Load unpacked** and select the `extension/` folder in this repository.
 4. Click Chrome's puzzle-piece extensions icon and **pin** **Lit Review Paper Checker** so the status badge stays visible on your toolbar.
@@ -188,9 +193,9 @@ Papers are ranked continuously from **high to low** using:
 
 $$\text{Priority Score} = S_{\text{relevance}} + S_{\text{citations}} + S_{\text{recency}} + S_{\text{bonus}}$$
 
-| Component | Range | Calculation | Purpose |
-| :--- | :---: | :--- | :--- |
-| **1. LLM Relevance** | **0 – 50 pts** | Purdue GenAI (`qwen3.8:27b`) evaluates full-text (or abstract fallback) against [`research_focus.json`](research_focus.json) (`0–5` scale $\times 10$). | Floats papers most relevant to your current research to the top. |
-| **2. Citation Count** | **0 – 35 pts** | Logarithmic scaling of total citations: $\min(35,\; 11.5 \times \log_{10}(\text{citations} + 1))$. | Gives strong weight to influential papers without letting 10,000-cite surveys dominate. |
-| **3. Recency** | **0 – 15 pts** | 0–1 yr old: `15` \| 2–3 yrs: `10` \| 4–5 yrs: `5` \| >5 yrs: `0`. | Keeps your reading list current with recent publications. |
-| **4. Manual Bonus** | **Adjustable** | User-defined boost or penalty (e.g., `+5`, `-5`) adjustable inline in the web UI. | Overrides automation whenever you want to bump a paper up or down. |
+| Component             |     Range      | Calculation                                                                                                                                             | Purpose                                                                                 |
+| :-------------------- | :------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------- |
+| **1. LLM Relevance**  | **0 – 50 pts** | Purdue GenAI (`qwen3.8:27b`) evaluates full-text (or abstract fallback) against [`research_focus.json`](research_focus.json) (`0–5` scale $\times 10$). | Floats papers most relevant to your current research to the top.                        |
+| **2. Citation Count** | **0 – 35 pts** | Logarithmic scaling of total citations: $\min(35,\; 11.5 \times \log_{10}(\text{citations} + 1))$.                                                      | Gives strong weight to influential papers without letting 10,000-cite surveys dominate. |
+| **3. Recency**        | **0 – 15 pts** | 0–1 yr old: `15` \| 2–3 yrs: `10` \| 4–5 yrs: `5` \| >5 yrs: `0`.                                                                                       | Keeps your reading list current with recent publications.                               |
+| **4. Manual Bonus**   | **Adjustable** | User-defined boost or penalty (e.g., `+5`, `-5`) adjustable inline in the web UI.                                                                       | Overrides automation whenever you want to bump a paper up or down.                      |

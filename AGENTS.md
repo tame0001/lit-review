@@ -16,7 +16,8 @@ Read **[README.md](README.md)** first for architecture, repo map, setup, and `ma
 1. **Propose before coding:** Present a brief change summary (files, behavior changes, open questions) and get alignment before editing code.
 2. **Backend (`backend/`):** FastAPI. Follow `.agents/skills/fastapi/SKILL.md` (in repo root). Use `uv run` (never global `python3`), keep routers thin, and use sync `def` routes for blocking I/O (`httpx2`, `sqlite3`, `pypdf`).
 3. **Frontend (`frontend/`):** Angular + Angular Material. Follow `frontend/.agents/skills/angular-developer/SKILL.md`, **[frontend/AGENTS.md](frontend/AGENTS.md)**, and the system `modern-web-guidance` skill (for HTML/CSS/client-side web best practices).
-4. **Verify before finishing:**
+4. **Tests on request only:** Do not write or add unit tests unless explicitly requested (the owner writes and reviews unit tests separately during dedicated testing workflows).
+5. **Verify before finishing:**
    - Backend: `uv run ruff check backend`, `uv run ruff format backend`, `uv run pyright`
    - Frontend (in `frontend/`): `npm run lint`, `npm run format`, `npm run build`
 
